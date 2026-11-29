@@ -1,6 +1,6 @@
 # Experimental DEV build: loading and configuration
 
-Current prerelease: [v1.6.3-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.3-experimental). Use its one ELF and matching checksum. The contributor's earlier FW13.20/Puck report applies to original PR8 source, while this revised ELF still needs controlled console verification.
+Current prerelease: [v1.6.4-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.4-experimental). Use its one ELF and matching checksum. The FW 13.20 result in issue #11 applies to the reporter's patch. This release still needs controlled console verification.
 
 
 **Experimental development build. Not verified on physical PS5 hardware. PS5 firmware 13.60 is the intended test environment, not a confirmed compatible firmware. Use at your own risk.**
@@ -16,10 +16,10 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 
    ```sh
    # Linux
-   ELF=SteamController-PS5-v1.6.3-experimental.elf
+   ELF=SteamController-PS5-v1.6.4-experimental.elf
    sha256sum --check "$ELF.sha256"
    # macOS
-   ELF=SteamController-PS5-v1.6.3-experimental.elf
+   ELF=SteamController-PS5-v1.6.4-experimental.elf
    shasum -a 256 -c "$ELF.sha256"
    ```
 
@@ -27,7 +27,7 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 4. Start your independently confirmed compatible payload loader. If it accepts an ELF over TCP, send the verified file to its actual port:
 
    ```sh
-   ELF=SteamController-PS5-v1.6.3-experimental.elf
+   ELF=SteamController-PS5-v1.6.4-experimental.elf
    nc -w 8 <PS5-IP> <loader-port> < "$ELF"
    ```
 
@@ -37,12 +37,12 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 
 Stop the running payload and wait for its shutdown to finish. Verify and load the current ELF using the steps above. Keep the previous verified file for rollback.
 
-## First launch — v1.6.3-experimental
+## First launch — v1.6.4-experimental
 
 1. Load the verified ELF through an independently confirmed compatible payload loader.
-2. The payload starts a background attempt to register **Steam Controller Settings** in the PS5 Media section, using its embedded icon and metadata. Registration is retried when the post-success marker or embedded assets are missing; a staged-but-unregistered directory is not treated as installed. Existing foreign or inaccessible paths are not overwritten. Watch for the console notification and check Media.
+2. The payload tries to register **Steam Controller Settings** in the PS5 Media section in the background when the per-title installer is available. Registration is retried when the post-success marker or embedded assets are missing; a staged-but-unregistered directory is not treated as installed. Existing foreign or inaccessible paths are not overwritten. Watch for the console notification and check Media.
 3. Open the tile on the PS5. It opens `http://127.0.0.1:8090/` while the payload is running. No code or password is requested. By default the WebUI is reachable only from the console itself.
-4. Configure the controller; Save confirms the stored profile with a fresh readback. If the tile cannot be registered, use an existing PS5 browser/launcher to reach the loopback URL and inspect the error before using the explicit retry in Settings & help. Do not repeatedly reload the payload while VDA ownership is unresolved.
+4. Configure the controller; Save confirms the stored profile with a fresh readback. If the tile cannot be registered, use an existing PS5 browser/launcher to reach the loopback URL and choose **Settings & help → Create tile on PS5**. When the per-title API is missing, a second confirmation is required for the global installer, which may also register other staged applications. Do not repeatedly reload the payload while VDA ownership is unresolved.
 
 The console listener keeps its IPv4 loopback binding and Host/Origin validation. Other processes with console loopback access can use the local WebUI. Tile registration and console browser behavior remain unverified on physical hardware.
 

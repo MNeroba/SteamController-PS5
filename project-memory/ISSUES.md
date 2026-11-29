@@ -1,5 +1,11 @@
 # Issues and blockers — project register
 
+## 2026-11-29 — issue #11: Media tile on FW 13.20
+
+- **TILE-01 FIXED (code/host):** startup attempts TitleDir only. A confirmed same-origin loopback WebUI request can use InstallAll after staging when TitleDir is unavailable. Other staged titles may also be registered. ADR-073 records the owner-approved scope.
+- **TILE-02 FIXED (code/host):** the parent accepts group write on the expected owner and refuses world write. The installer reserves `SCPS50001` without replacing an existing entry and checks the owner marker before staging. Open errors and ownership/permission errors are reported separately.
+- **TILE-03 NOT_RUN:** registration, tile visibility and global scope on FW 13.20 and FW 13.60 await H-13. The reporter's result is EXTERNAL_HARDWARE.
+
 ## 2026-11-28 — final WebUI audit items: fixed in v1.6.2-experimental
 
 - **WEBUI-10 FIXED:** haptic enqueue failures are no longer reported as success; `/api/haptic` returns 503 with a truthful message.

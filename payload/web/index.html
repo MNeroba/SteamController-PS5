@@ -513,7 +513,7 @@ dialog.profile-guard::backdrop{background:#0009}
       </section>
       <section class="sec card" data-sec="tile" id="sec-tile">
         <div class="ch"><div><h3>Settings on your PS5</h3><p>Create a Steam Controller Settings tile in Media using the included controller icon. It opens this interface on the console while the payload is running. Experimental: FW 13.60 console behavior has not been tested.</p></div></div>
-        <div class="body"><div class="btns"><button id="tileInstall">Create tile on PS5</button></div><p class="status" id="tileStatus" role="status" aria-live="polite">Registration is attempted automatically on first launch. If registration failed, retry here. Delete it using the console's normal Delete action.</p></div>
+        <div class="body"><div class="btns"><button id="tileInstall">Create tile on PS5</button></div><p class="status" id="tileStatus" role="status" aria-live="polite">If supported, the console registers this tile automatically. If it is missing, retry here. Delete it using the console's normal Delete action.</p></div>
       </section>
       <section class="sec card" data-sec="pause" id="sec-pause">
         <div class="ch"><div><h3>Pause SteamController-PS5</h3><p>Hold the Steam Controller's <kbd>…</kbd> button for 5 seconds, anywhere (in a game or on the home screen), to pause SteamController-PS5: the Steam Controller stops sending input and your DualSense works exactly as normal. Hold it for 5 seconds again to resume. The controller gives a long buzz when pausing and a short one when resuming.</p></div></div>
@@ -1499,9 +1499,21 @@ $("#diagnosticsDownload").onclick=async()=>{
   finally{if(objectUrl)URL.revokeObjectURL(objectUrl);button.disabled=false}
 };
 $("#tileInstall").onclick=async()=>{
-  if(!confirm("Create the Steam Controller Settings tile in PS5 Media? This writes its own app metadata and icon. FW 13.60 behavior is unverified. The payload must be running to open settings."))return;
+  if(!confirm("Create the Steam Controller Settings tile in PS5 Media? The payload must be running to open settings."))return;
   const button=$("#tileInstall");button.disabled=true;$("#tileStatus").textContent="Requesting tile registration…";
-  try{$("#tileStatus").textContent=await api("/api/settings-tile",{method:"POST",body:"INSTALL SCPS50001"})}
+  try{
+    let message;
+    try{message=await api("/api/settings-tile",{method:"POST",body:"INSTALL SCPS50001"})}
+    catch(error){
+      if(error.status!==409)throw error;
+      if(!confirm("This console does not provide the per-title installer. Use the global PS5 installer? It may also register other applications staged in /user/app.")){
+        $("#tileStatus").textContent="Global installation canceled.";
+        return;
+      }
+      message=await api("/api/settings-tile",{method:"POST",body:"INSTALL SCPS50001 ALLOW GLOBAL"});
+    }
+    $("#tileStatus").textContent=message;
+  }
   catch(error){$("#tileStatus").textContent="Tile request failed: "+error.message}
   finally{button.disabled=false}
 };

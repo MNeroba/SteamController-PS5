@@ -3,7 +3,7 @@
  * Media/deeplink schema reference: owendswang/ps5-web-file-manager.
  * FW 13.60 export NIDs: xdCloudy/PS5-13.60-Function-Stub-Library.
  * Pins, licenses and owner-supplied image rights: docs/PROVENANCE.md.
- * This is an opt-in registration request, not verified FW compatibility. */
+ * See docs/development/SETTINGS_TILE.md for registration policy. */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -23,21 +23,30 @@
 #endif
 
 /* System SPRX exports are NID-indexed; public C names are not guaranteed.
- * Resolve by the firmware NID first and fall back to the exported name. */
+ * Resolve by the firmware NID first and fall back to the exported name.
+ * The 13.60 inventory records TitleDir as historical and lists InstallAll. */
 #define TILE_NID_INIT  "540lotO7oHE"
 #define TILE_NID_TERM  "kLLazhNh6d4"
 #define TILE_NID_TITLE "Wudg3Xe3heE"
+#define TILE_NID_ALL   "+scQA5stvjs"
 
 typedef struct {
     int (*initialize)(void);
     int (*terminate)(void);
     int (*install)(const char *,const char *,void *);
+    int (*install_all)(void *);
+    int used_global;
     int code;
 } tile_api_t;
 
-static int register_exact(void *context) {
+static int register_staged_tile(void *context) {
     tile_api_t *api=context;
-    api->code=api->install(SETTINGS_TILE_ID,"/user/app/",NULL);
+    if(api->install)
+        api->code=api->install(SETTINGS_TILE_ID,"/user/app/",NULL);
+    else {
+        api->used_global=1;
+        api->code=api->install_all(NULL);
+    }
     return api->code;
 }
 
@@ -95,7 +104,7 @@ int settings_tile_is_registered(void) {
     return result?1:0;
 }
 
-int settings_tile_create(char *message,size_t capacity) {
+int settings_tile_create(settings_tile_scope_t scope,char *message,size_t capacity) {
     if(!message||!capacity)return -1;
     message[0]='\0';
     void *module=dlopen("libSceAppInstUtil.sprx",RTLD_NOW|RTLD_LOCAL);
@@ -107,11 +116,23 @@ int settings_tile_create(char *message,size_t capacity) {
                           &api.terminate,sizeof(api.terminate))==0;
     int have_title=resolve(module,TILE_NID_TITLE,"sceAppInstUtilAppInstallTitleDir",
                            &api.install,sizeof(api.install))==0;
-    if(!have_init||!have_term||!have_title){
+    if(!have_init||!have_term){
         snprintf(message,capacity,
-                 "Required tile installer API unavailable (%s%s%s); no files changed; retry is safe",
-                 have_init?"":"initialize ",have_term?"":"terminate ",have_title?"":"install");
+                 "Required tile installer API unavailable (%s%s); no files changed; retry is safe",
+                 have_init?"":"initialize",have_term?"":have_init?"terminate":" and terminate");
         return -1;
+    }
+    if(!have_title){
+        if(scope!=SETTINGS_TILE_ALLOW_GLOBAL){
+            snprintf(message,capacity,
+                     "TitleDir unavailable. Open Settings & help in the PS5 WebUI to confirm a global installer retry. No files changed");
+            return SETTINGS_TILE_NEEDS_GLOBAL;
+        }
+        if(resolve(module,TILE_NID_ALL,"sceAppInstUtilAppInstallAll",
+                   &api.install_all,sizeof(api.install_all))!=0){
+            snprintf(message,capacity,"Global tile installer unavailable; no files changed");
+            return -1;
+        }
     }
     int code=api.initialize();
     if(code){
@@ -120,18 +141,24 @@ int settings_tile_create(char *message,size_t capacity) {
     }
     int user=open("/user",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int app=user<0?-1:openat(user,"app",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    int file_errno=errno;
+    int app_errno=app<0?errno:0;
     int result=app<0?SETTINGS_TILE_FILES_FAILED:settings_tile_install(app,settings_icon,sizeof(settings_icon),
-        settings_param,sizeof(settings_param),register_exact,&api);
+        settings_param,sizeof(settings_param),register_staged_tile,&api);
     if(app>=0&&close(app))result=SETTINGS_TILE_FILES_FAILED;
     if(user>=0&&close(user))result=SETTINGS_TILE_FILES_FAILED;
     int terminated=api.terminate();
     if(result==SETTINGS_TILE_REGISTER_FAILED)
-        snprintf(message,capacity,"Tile registration failed (0x%08x). Owned assets retained; no global install attempted",(unsigned)api.code);
+        snprintf(message,capacity,"Tile registration failed (0x%08x)%s. Owned assets retained",(unsigned)api.code,
+                 api.used_global?" via the global installer fallback":"; no global install attempted");
+    else if(result&&app<0)
+        snprintf(message,capacity,"Tile files could not be safely prepared: /user/app open failed (errno %d). Nothing changed",app_errno);
     else if(result)
-        snprintf(message,capacity,"Tile files could not be safely prepared (errno %d). Existing files preserved",file_errno);
+        snprintf(message,capacity,"Tile files could not be safely prepared (ownership/permission check or final sync). Existing files preserved");
     else if(terminated)
-        snprintf(message,capacity,"Registration accepted, but installer cleanup failed (0x%08x). Verify the tile on console",(unsigned)terminated);
+        snprintf(message,capacity,"Registration accepted via %s, but installer cleanup failed (0x%08x). Verify the tile on console",
+                 api.used_global?"the global installer fallback":"TitleDir",(unsigned)terminated);
+    else if(api.used_global)
+        snprintf(message,capacity,"Registration accepted via the global installer fallback (TitleDir unavailable); staged titles in /user/app may also be registered. Check Steam Controller Settings in PS5 Media");
     else snprintf(message,capacity,"Registration accepted. Check Steam Controller Settings in PS5 Media. FW 13.60 runtime is unverified");
     if(terminated && result) append(message,capacity,"; installer cleanup also failed");
     /* A failed Terminate/unload never invalidates an accepted registration and

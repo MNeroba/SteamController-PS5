@@ -8,9 +8,9 @@ on:
         required: true
         type: string
       version:
-        description: Experimental version (v1.6.3-experimental)
+        description: Experimental version (v1.6.4-experimental)
         required: true
-        default: v1.6.3-experimental
+        default: v1.6.4-experimental
         type: string
 
 permissions:

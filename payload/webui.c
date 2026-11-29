@@ -400,13 +400,24 @@ static void dispatch(int fd, const webui_http_request_t *request_ptr, char *body
         free(report);return;
     }
     if (route.id == WEBUI_ROUTE_SETTINGS_TILE) {
-        if (webui_stopping() || request.content_length != sizeof(SETTINGS_TILE_CONFIRM)-1 ||
-            !webui_http_profile_body_valid(&request, body) ||
-            memcmp(body, SETTINGS_TILE_CONFIRM, sizeof(SETTINGS_TILE_CONFIRM)-1)) {
+        if (webui_stopping() || !webui_http_profile_body_valid(&request, body)) {
+            REPLY_TXT(fd, 400, "Explicit tile confirmation required; no installation performed"); return;
+        }
+        settings_tile_scope_t scope;
+        if (request.content_length == sizeof(SETTINGS_TILE_CONFIRM)-1 &&
+            !memcmp(body, SETTINGS_TILE_CONFIRM, sizeof(SETTINGS_TILE_CONFIRM)-1)) {
+            scope = SETTINGS_TILE_EXACT_ONLY;
+        } else if (request.content_length == sizeof(SETTINGS_TILE_CONFIRM_GLOBAL)-1 &&
+                   !memcmp(body, SETTINGS_TILE_CONFIRM_GLOBAL, sizeof(SETTINGS_TILE_CONFIRM_GLOBAL)-1)) {
+            scope = SETTINGS_TILE_ALLOW_GLOBAL;
+        } else {
             REPLY_TXT(fd, 400, "Explicit tile confirmation required; no installation performed"); return;
         }
         char message[256];
-        int installed = settings_tile_create(message, sizeof(message));
+        int installed = settings_tile_create(scope, message, sizeof(message));
+        if (installed == SETTINGS_TILE_NEEDS_GLOBAL) {
+            REPLY_TXT(fd, 409, message); return;
+        }
         REPLY_TXT(fd, installed ? 500 : 200, message);
         return;
     }
@@ -911,8 +922,9 @@ static void *automatic_tile_impl(void *unused) {
         if (g_tile_notify) g_tile_notify("SteamController-PS5: cannot verify Media tile state; no installation attempted");
         pthread_mutex_unlock(&g_dispatch_lock); return NULL;
     }
-    int result=settings_tile_create(message,sizeof(message));
-    LOG("tile: automatic first-run registration %s: %s\n",result?"failed":"accepted",message);
+    int result=settings_tile_create(SETTINGS_TILE_EXACT_ONLY,message,sizeof(message));
+    const char *status=result==SETTINGS_TILE_NEEDS_GLOBAL?"skipped":result?"failed":"accepted";
+    LOG("tile: automatic first-run registration %s: %s\n",status,message);
     if (g_tile_notify) g_tile_notify(message);
     pthread_mutex_unlock(&g_dispatch_lock);
     return NULL;

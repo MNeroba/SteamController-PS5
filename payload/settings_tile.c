@@ -22,6 +22,13 @@ static int directory(int fd) {
     struct stat st;
     return fstat(fd,&st)==0 && S_ISDIR(st.st_mode) && st.st_uid==geteuid() && !(st.st_mode&0022);
 }
+/* The parent /user/app is a system directory (root:root 0770 on console):
+ * accept group write there, but never world write. It is not our directory,
+ * so the stricter check stays in force for SCPS50001 and sce_sys. */
+static int parent_directory(int fd) {
+    struct stat st;
+    return fstat(fd,&st)==0 && S_ISDIR(st.st_mode) && st.st_uid==geteuid() && !(st.st_mode&0002);
+}
 static int owned_file(int fd) {
     struct stat st;
     return fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_uid==geteuid() && st.st_nlink==1 && !(st.st_mode&0022);
@@ -57,64 +64,34 @@ static int asset(int dir,const char *name,const unsigned char *data,size_t size,
     if(!ok){(void)unlinkat(dir,name,0);return -1;}
     return fsync(dir)==0?0:-1;
 }
-#define SETTINGS_TILE_TMP_DIR SETTINGS_TILE_ID ".partial"
-
-/* A crash while building the title directory leaves the fixed .partial path
- * behind. Remove it only when it is empty or carries our exact owner marker. */
-static int discard_partial(int app) {
-    int dir=openat(app,SETTINGS_TILE_TMP_DIR,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if(dir<0)return errno==ENOENT?0:-1;
-    if(!directory(dir)){close(dir);return -1;}
-    int owned=exact(dir,".steamcontroller-owner",owner,sizeof(owner)-1)==0;
-    int sys=openat(dir,"sce_sys",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if(sys>=0){
-        if(!owned){close(sys);close(dir);return -1;}
-        (void)unlinkat(sys,"param.json",0);(void)unlinkat(sys,"icon0.png",0);
-        close(sys);
-        if(unlinkat(dir,"sce_sys",AT_REMOVEDIR)!=0){close(dir);return -1;}
-    }else if(errno!=ENOENT){close(dir);return -1;}
-    if(owned){
-        (void)unlinkat(dir,".install.lock",0);
-        (void)unlinkat(dir,".steamcontroller-owner",0);
-    }
-    close(dir);
-    if(unlinkat(app,SETTINGS_TILE_TMP_DIR,AT_REMOVEDIR)!=0)return -1;
-    return 0;
+/* The platform registers by name, so verify the staged descriptor still
+ * belongs to that name before asking the platform to read it. */
+static int current_title(int app,int title) {
+    struct stat staged,current;
+    int dir=openat(app,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return 0;
+    int match=fstat(title,&staged)==0&&fstat(dir,&current)==0&&
+              staged.st_dev==current.st_dev&&staged.st_ino==current.st_ino;
+    return close(dir)==0&&match;
 }
 
 int settings_tile_install(int app_fd,const unsigned char *icon,size_t icon_size,
                           const unsigned char *param,size_t param_size,
                           int (*register_title)(void *),void *context) {
     if(!icon||!param||!register_title||!icon_size||icon_size>1024*1024||
-       !param_size||param_size>8192||!directory(app_fd))return SETTINGS_TILE_FILES_FAILED;
+       !param_size||param_size>8192||!parent_directory(app_fd))return SETTINGS_TILE_FILES_FAILED;
+    /* mkdirat reserves the final name atomically without replacing even an
+     * empty directory. A crash before the owner marker leaves an unclaimed
+     * directory, which future attempts must leave untouched. */
+    int created=mkdirat(app_fd,SETTINGS_TILE_ID,0700)==0;
+    if(!created&&errno!=EEXIST)return SETTINGS_TILE_FILES_FAILED;
     int title=openat(app_fd,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    int created=0;
-    if(title<0&&errno==ENOENT){
-        /* Build the owned directory under a fixed partial name and rename it
-         * into place, so an interrupted first install never leaves an
-         * unclaimed title directory that later runs must refuse. */
-        if(discard_partial(app_fd)!=0)return SETTINGS_TILE_FILES_FAILED;
-        if(mkdirat(app_fd,SETTINGS_TILE_TMP_DIR,0755)!=0)return SETTINGS_TILE_FILES_FAILED;
-        int tmp=openat(app_fd,SETTINGS_TILE_TMP_DIR,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-        if(tmp<0||!directory(tmp)||fchmod(tmp,0755)||
-           asset(tmp,".steamcontroller-owner",owner,sizeof(owner)-1,0600)||fsync(tmp)){
-            if(tmp>=0)close(tmp);
-            (void)discard_partial(app_fd);
-            return SETTINGS_TILE_FILES_FAILED;
-        }
-        close(tmp);
-        if(renameat(app_fd,SETTINGS_TILE_TMP_DIR,app_fd,SETTINGS_TILE_ID)!=0){
-            (void)discard_partial(app_fd);
-            return SETTINGS_TILE_FILES_FAILED;
-        }
-        if(fsync(app_fd)!=0)return SETTINGS_TILE_FILES_FAILED;
-        created=1;
-        title=openat(app_fd,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    }
     int sys=-1,lock=-1,result=SETTINGS_TILE_FILES_FAILED;
     if(title<0)return result;
     if(!directory(title))goto done;
-    if(!created&&exact(title,".steamcontroller-owner",owner,sizeof(owner)-1)!=0)goto done;
+    if(created&&(fchmod(title,0755)||
+       asset(title,".steamcontroller-owner",owner,sizeof(owner)-1,0600)))goto done;
+    if(exact(title,".steamcontroller-owner",owner,sizeof(owner)-1)!=0)goto done;
     lock=openat(title,".install.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
     if(lock<0||!owned_file(lock)||flock(lock,LOCK_EX|LOCK_NB))goto done;
     int fresh_sys=mkdirat(title,"sce_sys",0755)==0;
@@ -123,7 +100,7 @@ int settings_tile_install(int app_fd,const unsigned char *icon,size_t icon_size,
     if(sys<0||!directory(sys))goto done;
     if(fresh_sys&&fchmod(sys,0755))goto done;
     if(asset(sys,"param.json",param,param_size,0644)||asset(sys,"icon0.png",icon,icon_size,0644)||
-       fsync(title)||fsync(app_fd))goto done;
+       fsync(title)||fsync(app_fd)||!current_title(app_fd,title))goto done;
     result=register_title(context)?SETTINGS_TILE_REGISTER_FAILED:0;
     /* The marker is written only after the platform accepted the title, so a
      * staged-but-unregistered directory is retried on the next launch. A
@@ -139,7 +116,7 @@ done:
 
 int settings_tile_installed(int app_fd,const unsigned char *icon,size_t icon_size,
                             const unsigned char *param,size_t param_size) {
-    if(!icon||!icon_size||!param||!param_size||!directory(app_fd))return 0;
+    if(!icon||!icon_size||!param||!param_size||!parent_directory(app_fd))return 0;
     int title=openat(app_fd,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(title<0)return 0;
     int sys=openat(title,"sce_sys",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);

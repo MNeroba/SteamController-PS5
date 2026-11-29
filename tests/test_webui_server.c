@@ -32,8 +32,13 @@ static int injected_bind(int fd, const struct sockaddr *address, socklen_t lengt
 
 static int haptic_enqueue_result;
 static char notification[256];
-static int notifications, mutations, tile_requests, tile_fail;
-int settings_tile_create(char *message,size_t capacity) { tile_requests++;snprintf(message,capacity,"host registration fixture");return tile_fail ? -1 : 0; }
+static int notifications, mutations, tile_requests, tile_global_requests, tile_result;
+int settings_tile_create(settings_tile_scope_t scope,char *message,size_t capacity) {
+    ++tile_requests;
+    if(scope==SETTINGS_TILE_ALLOW_GLOBAL)++tile_global_requests;
+    snprintf(message,capacity,"host registration fixture");
+    return scope==SETTINGS_TILE_ALLOW_GLOBAL ? 0 : tile_result;
+}
 int settings_tile_is_registered(void) { return tile_path_state==1 ? 1 : tile_path_state==2 ? -1 : 0; }
 static void capture_notification(const char *message) {
     ++notifications; snprintf(notification, sizeof(notification), "%s", message);
@@ -192,6 +197,7 @@ static void test_phone_access(void) {
     assert(phone_request(host,"GET","/api/status",NULL,token,"",out,sizeof(out))==200);
     assert(!strstr(out,"\"inputs\"") && !strstr(out,"\"battery\""));
     assert(phone_request(host,"GET","/api/diagnostics",NULL,token,"",out,sizeof(out))==403);
+    assert(phone_request(host,"POST","/api/settings-tile",origin,token,SETTINGS_TILE_CONFIRM_GLOBAL,out,sizeof(out))==403);
     assert(phone_request(host,"POST","/api/pause?on=1",origin,token,"",out,sizeof(out))==403);
     assert(phone_request(host,"POST","/api/phone?on=0",origin,token,"",out,sizeof(out))==403);
     assert(phone_request(host,"POST","/api/profile?id=default",origin,NULL,"A=CROSS\n",out,sizeof(out))==401);
@@ -245,7 +251,7 @@ int main(void) {
         assert(request(hostreq,out,sizeof(out))==403);
     }
     assert(pthread_join(g_tile_thread,NULL)==0);g_tile_thread_started=0;
-    assert(tile_requests==1);
+    assert(tile_requests==1 && tile_global_requests==0);
     assert(request("POST /api/gamehooks?hooks=1 HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 0\r\n\r\n",out,sizeof(out))==200);
     assert(hooks_toggle_calls == 1 && hooks_toggle_value == 1);
     assert(strstr(out,"toggle=1"));
@@ -333,7 +339,16 @@ int main(void) {
     assert(request("GET /api/settings-tile HTTP/1.1\r\nHost: localhost\r\n\r\n",out,sizeof(out))==405);
     assert(request("POST /api/settings-tile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: text/plain;charset=UTF-8\r\nContent-Length: 3\r\n\r\nBAD",out,sizeof(out))==400);
     assert(request("POST /api/settings-tile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: text/plain;charset=UTF-8\r\nContent-Length: 17\r\n\r\nINSTALL SCPS50001",out,sizeof(out))==200);
-    assert(tile_requests==2); /* explicit retry remains available */
+    assert(tile_requests==2 && tile_global_requests==0);
+    tile_result=SETTINGS_TILE_NEEDS_GLOBAL;
+    assert(request("POST /api/settings-tile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: text/plain;charset=UTF-8\r\nContent-Length: 17\r\n\r\nINSTALL SCPS50001",out,sizeof(out))==409);
+    assert(tile_requests==3 && tile_global_requests==0);
+    char confirmation[256];
+    snprintf(confirmation,sizeof(confirmation),"POST /api/settings-tile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nContent-Type: text/plain;charset=UTF-8\r\nContent-Length: %zu\r\n\r\n%s",sizeof(SETTINGS_TILE_CONFIRM_GLOBAL)-1,SETTINGS_TILE_CONFIRM_GLOBAL);
+    assert(request(confirmation,out,sizeof(out))==403);
+    snprintf(confirmation,sizeof(confirmation),"POST /api/settings-tile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: text/plain;charset=UTF-8\r\nContent-Length: %zu\r\n\r\n%s",sizeof(SETTINGS_TILE_CONFIRM_GLOBAL)-1,SETTINGS_TILE_CONFIRM_GLOBAL);
+    assert(request(confirmation,out,sizeof(out))==200);
+    assert(tile_requests==4 && tile_global_requests==1);
     assert(request("POST /pair HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 0\r\n\r\n",out,sizeof(out))==404);
     assert(request("GET /does-not-exist HTTP/1.1\r\nHost: localhost\r\n\r\n",out,sizeof(out))==404);
     assert(request("GET /api/diagnostics?path=secrets HTTP/1.1\r\nHost: localhost\r\n\r\n",out,sizeof(out))==400);
@@ -342,14 +357,14 @@ int main(void) {
     int slow=connect_client();assert(send(slow,"G",1,0)==1);
     assert(request("GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n",out,sizeof(out))==200);
     assert(webui_stop()==0);close(slow);assert(webui_stop()==0);
-    assert(tile_requests==2); /* one automatic attempt and one explicit retry */
+    assert(tile_requests==4 && tile_global_requests==1); /* Phone never enters installer. */
     tile_path_state=1; assert(webui_start(capture_notification)==0); assert(pthread_join(g_tile_thread,NULL)==0); g_tile_thread_started=0; assert(webui_stop()==0);
-    assert(tile_requests==2); /* existing title is never automatically replaced */
+    assert(tile_requests==4); /* Existing title is never automatically replaced. */
     tile_path_state=2; assert(webui_start(capture_notification)==0); assert(pthread_join(g_tile_thread,NULL)==0); g_tile_thread_started=0; assert(webui_stop()==0);
-    assert(tile_requests==2); /* unknown access does not attempt installation */
-    tile_path_state=0;tile_fail=1;
+    assert(tile_requests==4); /* Unknown access does not attempt installation. */
+    tile_path_state=0; /* Platform lacks TitleDir and would need manual consent. */
     assert(webui_start(capture_notification)==0);assert(pthread_join(g_tile_thread,NULL)==0);g_tile_thread_started=0;
-    assert(tile_requests==3 && strstr(notification,"host registration fixture"));
+    assert(tile_requests==5 && tile_global_requests==1 && strstr(notification,"host registration fixture"));
     assert(request("GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n",out,sizeof(out))==200);
     assert(webui_stop()==0);
     puts("loopback WebUI, host/origin policy, auto tile and shutdown checks passed");

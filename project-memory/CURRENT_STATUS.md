@@ -1,4 +1,10 @@
-# Current — 1.6.3 Experimental (2026-11-28)
+# Current — 1.6.4 Experimental candidate (2026-11-29)
+
+## Issue #11 tile registration fix
+
+The owner approved the experimental release with an exact-title-only startup and a separately confirmed console WebUI fallback. The adapter leaves files alone if no TitleDir is available on startup. Explicit loopback approval permits InstallAll when TitleDir is absent, after owned assets are staged. The system parent accepts `0770` with the expected owner. Exclusive directory creation preserves existing entries and the final path must have a valid owner marker.
+
+The reported FW 13.20 success applies to the reporter's build (EXTERNAL_HARDWARE). Revised FW 13.20/13.60 registration and other staged-title effects are NOT_RUN/H-13. Next release step: verify exact-source push Host, SDK and secret scans, dispatch the DEV workflow and verify the downloaded assets.
 
 ## v1.6.3 phone profile editing — 2026-11-28
 

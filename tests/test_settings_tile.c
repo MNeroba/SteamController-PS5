@@ -20,12 +20,23 @@ static int install(int fd) { return settings_tile_install(fd, icon, sizeof(icon)
 int main(void) {
  char root[]="/tmp/sc-tile-XXXXXX"; assert(mkdtemp(root));
  int fd=open(root,O_RDONLY|O_DIRECTORY);assert(fd>=0);
+ assert(fchmod(fd,0770)==0);
  mode_t oldmask=umask(0077);
  assert(install(fd)==0&&calls==1);
  struct stat readable;assert(fstatat(fd,SETTINGS_TILE_ID "/sce_sys",&readable,0)==0);
  assert((readable.st_mode&0777)==0755);
  assert(fstatat(fd,SETTINGS_TILE_ID "/sce_sys/icon0.png",&readable,0)==0);
  assert((readable.st_mode&0777)==0644);umask(oldmask);
+ assert(settings_tile_installed(fd,icon,sizeof(icon),param,sizeof(param))==1);
+ /* /user/app is a system directory and may be group-writable (0770).
+  * The parent check must accept that, while still rejecting world write and
+  * keeping the strict no-group-write check for our own title directory. */
+ assert(fchmod(fd,0770)==0);
+ assert(settings_tile_installed(fd,icon,sizeof(icon),param,sizeof(param))==1);
+ assert(fchmod(fd,0777)==0);
+ assert(settings_tile_installed(fd,icon,sizeof(icon),param,sizeof(param))==0);
+ assert(install(fd)==SETTINGS_TILE_FILES_FAILED&&calls==1);
+ assert(fchmod(fd,0700)==0);
  assert(settings_tile_installed(fd,icon,sizeof(icon),param,sizeof(param))==1);
  { int marker_title=openat(fd,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY);assert(marker_title>=0);
    assert(unlinkat(marker_title,".steamcontroller-registered",0)==0);
@@ -50,45 +61,34 @@ int main(void) {
  assert(unlinkat(title,"sce_sys",AT_REMOVEDIR)==0);assert(unlinkat(title,".install.lock",0)==0);
  assert(unlinkat(title,".steamcontroller-registered",0)==0);
  assert(unlinkat(title,".steamcontroller-owner",0)==0);assert(close(title)==0);
- /* Existing unowned directory and symlink must never be claimed or removed. */
+ /* An existing empty title must retain its inode and remain unclaimed. */
+ assert(fchmod(fd,0770)==0);
+ struct stat before, after;
+ assert(fstatat(fd,SETTINGS_TILE_ID,&before,AT_SYMLINK_NOFOLLOW)==0);
  assert(install(fd)==SETTINGS_TILE_FILES_FAILED&&calls==5);
+ assert(fstatat(fd,SETTINGS_TILE_ID,&after,AT_SYMLINK_NOFOLLOW)==0);
+ assert(before.st_dev==after.st_dev&&before.st_ino==after.st_ino);
+ assert(fstatat(fd,SETTINGS_TILE_ID "/.steamcontroller-owner",&after,AT_SYMLINK_NOFOLLOW)==-1&&errno==ENOENT);
  assert(unlinkat(fd,SETTINGS_TILE_ID,AT_REMOVEDIR)==0);assert(symlinkat("/tmp",fd,SETTINGS_TILE_ID)==0);
  assert(install(fd)==SETTINGS_TILE_FILES_FAILED&&calls==5);assert(unlinkat(fd,SETTINGS_TILE_ID,0)==0);
  assert(settings_tile_install(fd,icon,0,param,sizeof(param),register_tile,&calls)==SETTINGS_TILE_FILES_FAILED);
  assert(install(-1)==SETTINGS_TILE_FILES_FAILED);assert(close(fd)==0);assert(rmdir(root)==0);
- /* A crash during the first install leaves .partial: an owned one is
-  * discarded and retried, an empty one is removed, a foreign one fails safe. */
+ /* A legacy partial directory is left alone. */
  { char r[]="/tmp/sc-tile-partial-XXXXXX"; assert(mkdtemp(r));
    int f=open(r,O_RDONLY|O_DIRECTORY);assert(f>=0);
    assert(mkdirat(f,SETTINGS_TILE_ID ".partial",0755)==0);
-   int d=openat(f,SETTINGS_TILE_ID ".partial",O_RDONLY|O_DIRECTORY);assert(d>=0);
-   int m=openat(d,".steamcontroller-owner",O_WRONLY|O_CREAT|O_EXCL,0600);assert(m>=0);
-   const char marker[]="SteamController-PS5 settings tile v1\n";
-   assert(write(m,marker,sizeof(marker)-1)==(ssize_t)(sizeof(marker)-1));assert(close(m)==0);assert(close(d)==0);
+   assert(fstatat(f,SETTINGS_TILE_ID ".partial",&before,AT_SYMLINK_NOFOLLOW)==0);
    assert(install(f)==0);
-   assert(fstatat(f,SETTINGS_TILE_ID ".partial",&readable,AT_SYMLINK_NOFOLLOW)!=0);
+   assert(fstatat(f,SETTINGS_TILE_ID ".partial",&after,AT_SYMLINK_NOFOLLOW)==0);
+   assert(before.st_dev==after.st_dev&&before.st_ino==after.st_ino);
    assert(settings_tile_installed(f,icon,sizeof(icon),param,sizeof(param))==1);
    int t=openat(f,SETTINGS_TILE_ID,O_RDONLY|O_DIRECTORY),sy=openat(t,"sce_sys",O_RDONLY|O_DIRECTORY);
    assert(sy>=0);assert(unlinkat(sy,"icon0.png",0)==0);assert(unlinkat(sy,"param.json",0)==0);assert(close(sy)==0);
    assert(unlinkat(t,"sce_sys",AT_REMOVEDIR)==0);assert(unlinkat(t,".install.lock",0)==0);
    assert(unlinkat(t,".steamcontroller-registered",0)==0);assert(unlinkat(t,".steamcontroller-owner",0)==0);
-   assert(close(t)==0);assert(unlinkat(f,SETTINGS_TILE_ID,AT_REMOVEDIR)==0);assert(close(f)==0);assert(rmdir(r)==0);
+   assert(close(t)==0);assert(unlinkat(f,SETTINGS_TILE_ID,AT_REMOVEDIR)==0);
+   assert(unlinkat(f,SETTINGS_TILE_ID ".partial",AT_REMOVEDIR)==0);assert(close(f)==0);assert(rmdir(r)==0);
  }
- { char r[]="/tmp/sc-tile-empty-XXXXXX"; assert(mkdtemp(r));
-   int f=open(r,O_RDONLY|O_DIRECTORY);assert(f>=0);
-   assert(mkdirat(f,SETTINGS_TILE_ID ".partial",0755)==0);
-   assert(install(f)==0);
-   assert(fstatat(f,SETTINGS_TILE_ID ".partial",&readable,AT_SYMLINK_NOFOLLOW)!=0);
-   assert(close(f)==0);
- }
- { char r[]="/tmp/sc-tile-foreign-XXXXXX"; assert(mkdtemp(r));
-   int f=open(r,O_RDONLY|O_DIRECTORY);assert(f>=0);
-   assert(mkdirat(f,SETTINGS_TILE_ID ".partial",0755)==0);
-   int d=openat(f,SETTINGS_TILE_ID ".partial",O_RDONLY|O_DIRECTORY);assert(d>=0);
-   int x=openat(d,"foreign",O_WRONLY|O_CREAT|O_EXCL,0600);assert(x>=0);assert(close(x)==0);assert(close(d)==0);
-   int before=calls;assert(install(f)==SETTINGS_TILE_FILES_FAILED&&calls==before);
-   assert(close(f)==0);
- }
- puts("settings tile: ownership, exact assets, lock, retry, registration failure, hostile files and crash recovery passed");
+ puts("settings tile: first install, no replacement, exact assets, lock and retry passed");
  return 0;
 }

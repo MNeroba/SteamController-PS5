@@ -558,26 +558,52 @@ async (page) => {
   await page.evaluate(()=>load('default',true));
   // Tile installation is explicit, authenticated and reported without claiming hardware success.
   await page.evaluate(()=>{window.confirm=window.originalConfirm});
-  let tilePosts=0;let tileFail=true;
+  const tilePosts=[];
+  let exactStatus=500;
   await page.route('**/api/settings-tile',async route=>{
-    tilePosts++;check(route.request().method()==='POST','tile uses POST');
-    check(route.request().postData()==='INSTALL SCPS50001','tile confirms fixed title only');
+    const body=route.request().postData();
+    tilePosts.push(body);
+    check(route.request().method()==='POST','tile uses POST');
     check(!route.request().headers().authorization,'tile does not send a bearer credential');
     await new Promise(resolve=>setTimeout(resolve,250));
-    await route.fulfill({status:tileFail?500:200,contentType:'text/plain',body:tileFail?'Fixture registration failure':'Registration accepted; verify on console'});
+    const status=body==='INSTALL SCPS50001 ALLOW GLOBAL'?200:exactStatus;
+    const message={500:'Fixture registration failure',409:'TitleDir unavailable',200:'Registration accepted; verify on console'};
+    await route.fulfill({status,contentType:'text/plain',body:message[status]});
   });
   await page.locator('[data-tab="help"]').click();await page.locator('[data-sec="tile"]').first().click();
-  check(tilePosts===0,'opening settings does not install a tile');
-  check((await page.locator('#tileStatus').textContent()).includes('Registration is attempted automatically'),'tile status does not claim confirmed registration');
+  check(tilePosts.length===0,'opening settings does not install a tile');
+  check((await page.locator('#tileStatus').textContent()).includes('If supported'),'tile status does not claim confirmed registration');
   page.once('dialog',dialog=>dialog.dismiss());await page.locator('#tileInstall').click();
-  check(tilePosts===0,'cancelled tile confirmation has no side effects');
+  check(tilePosts.length===0,'cancelled tile confirmation has no side effects');
   page.once('dialog',dialog=>dialog.accept());await page.locator('#tileInstall').click();
   check(await page.locator('#tileInstall').isDisabled(),'tile button blocks duplicate pending requests');
   await page.waitForFunction(()=>document.querySelector('#tileStatus').textContent.includes('Fixture registration failure'));
   check(!await page.locator('#tileInstall').isDisabled(),'failed tile request permits retry');
-  tileFail=false;page.once('dialog',dialog=>dialog.accept());await page.locator('#tileInstall').click();
+  check(tilePosts.join() === 'INSTALL SCPS50001','platform failure keeps the request scoped to the tile');
+  exactStatus=200;page.once('dialog',dialog=>dialog.accept());await page.locator('#tileInstall').click();
   await page.waitForFunction(()=>document.querySelector('#tileStatus').textContent.includes('verify on console'));
-  check(tilePosts===2,'tile retry is explicit');
+  check(tilePosts.length===2&&tilePosts[1]==='INSTALL SCPS50001','tile retry is explicit');
+
+  exactStatus=409;
+  for(const acceptFallback of [false,true]){
+    const before=tilePosts.length;
+    let dialogs=0;
+    const handleConfirmation=async dialog=>{
+      dialogs++;
+      if(dialogs===1){await dialog.accept();return}
+      check(tilePosts.length===before+1&&tilePosts[before]==='INSTALL SCPS50001','global consent follows an exact-title request');
+      check(dialog.message().includes('other applications staged in /user/app'),'global consent explains which applications may be affected');
+      if(acceptFallback)await dialog.accept();
+      else await dialog.dismiss();
+    };
+    page.on('dialog',handleConfirmation);
+    await page.locator('#tileInstall').click();
+    await page.waitForFunction(accepted=>document.querySelector('#tileStatus').textContent.includes(accepted?'verify on console':'canceled'),acceptFallback);
+    page.off('dialog',handleConfirmation);
+    check(dialogs===2,'global installation prompts separately');
+    check(tilePosts.length===before+(acceptFallback?2:1),'only accepting the second dialog sends the global request');
+    if(acceptFallback)check(tilePosts[before+1]==='INSTALL SCPS50001 ALLOW GLOBAL','global fallback POST carries explicit consent');
+  }
   await page.unroute('**/api/settings-tile');
   // First-run console browser: no code, credential or pairing modal.
   const local = await page.context().newPage();

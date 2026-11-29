@@ -1606,3 +1606,17 @@ GitHub source receipt: `75ef5770ab659fcd81735163708a02999386e4cd` on `main` pass
 - PIN follow-up: Chromium PASS with 255 checks. The longest test IPv4 address including port fit at 320 px and 1440 px. The console rendered two groups of four, and the phone submitted eight digits for both grouped and ungrouped input. The first DEV validation run passed and was cancelled before publishing to include this follow-up.
 
 - Final source `a9eaedd26ab87281cd57b26d1faec85211d8e09d`: Host 46089683337 passed live socket tests, ASan/UBSan and Chromium (255 checks). PS5 SDK v0.43 cross-build 46089683394 and secret scan 46089683335 passed. [DEV workflow 46089866324](https://github.com/MNeroba/SteamController-PS5/actions/runs/46089866324) repeated the gates and published `dev/v1.6.3-experimental`. The downloaded `SteamController-PS5-v1.6.3-experimental.elf` is 2,241,224 bytes, SHA-256 `6b6d9b40fefcfc1cd226157bc48b493b700c7f4fd5e52695ddc5b79b6d887faa`. All seven downloaded assets matched GitHub sizes and digests. The embedded source/version, metadata and checksum sidecar matched.
+
+## 2026-11-29 — issue #11 initial patch (superseded)
+
+- Expected-red: `tests/test_settings_tile_ps5.c` failed to compile because `TILE_NID_ALL` did not exist; the new `0770` parent assertions in `tests/test_settings_tile.c` also fail against the old strict check. No console evidence.
+- `VERIFIED_HOST_TEST`: `make -C tests clean test` rc=0 (full C/Python suite, including `test_settings_tile` and `test_settings_tile_ps5`); `make -C tests sanitize` rc=0 (ASan/UBSan, same suite); `git diff --check` rc=0.
+- Coverage added: TitleDir NID/name primary path; InstallAll-only firmware via NID and via name; InstallAll platform error preserves `0x%08x`; missing Terminate fails closed; `/user/app` mode `0770` accepted, `0777` refused; `settings_tile_installed()` agrees in both cases.
+- `VERIFIED_PS5_BUILD`: checksum-pinned SDK v0.43 with Homebrew LLVM 18.1.8 cross-built `/tmp/sc26-issue11/ghost-control-ps5.elf` (2,241,656 bytes) rc=0; only the 27 pre-existing `webui.c` SDK math-macro warnings. Not run: Chromium (no web change), H-13 physical console, FW 13.20/13.60 and the global-install side effect. Reporter's console result remains `EXTERNAL_HARDWARE`.
+
+## 2026-11-29 — issue #11 revised consent and filesystem checks
+
+- Expected-red: the earlier code removed the legacy partial directory, failing the new preservation assertion. Native scope tests required the new exact-only and explicit-global API.
+- VERIFIED_HOST_TEST: normal C/Python suite and ASan/UBSan passed. The final native fixture also passed separately in both modes with a first confirmed InstallAll request under a 0770 parent. The HTTP fixture exercised startup scope, cross-origin denial, the separate confirmation body, and phone-route denial. macOS skips the x86_64 register/CF execution case.
+- VERIFIED_HOST_TEST: pinned Playwright CLI Chromium passed 269 checks, including canceling and accepting the second consent, preserving the exact-title error path and checking the scoped POST bodies. The default local port belonged to another project, so the same fixture used a free loopback port in a disposable copy.
+- VERIFIED_PS5_BUILD: SDK v0.43 with LLVM 18 built the ELF and passed the optional AppInstUtil linkage check. Both generated asset headers were deterministic. The build retained 27 existing SDK math-macro warnings. Git diff check passed. Physical H-13 and the real global install scope remain NOT_RUN.

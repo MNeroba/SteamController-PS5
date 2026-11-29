@@ -598,3 +598,11 @@ Consequences: this sacrifices the "one ELF, no dongle" ideal but preserves the s
 ## v1.6.3 — temporary profile-only phone session
 
 The console popup starts a listener only on a usable private IPv4 address and admits peers from that subnet. It reuses the existing server, one-use CSPRNG pairing and the profile store. Accept-loop descriptor borrowing and the dispatch-lock auth recheck keep revocation safe across active requests. The phone cannot invoke system management routes. Existing local HTTP is unencrypted, so the popup and documentation scope it to a trusted home network. Stop, a new code, or expiration revokes the credential.
+
+## ADR-073 — Media tile: confirmed fallback and exclusive directory creation (2026-11-29)
+
+Issue #11 reports a missing TitleDir and a root-owned `0770` parent on FW 13.20. The pinned 13.60 inventory records `Wudg3Xe3heE` as a historical 3.20 forwarder and lists `+scQA5stvjs` as an InstallAll export with unknown signature. The reporter's console result is EXTERNAL_HARDWARE. The inventory does not establish API availability across all 13.x firmware.
+
+The owner approved experimental publication with automatic TitleDir only and an explicit WebUI confirmation for InstallAll. This supersedes ADR-054's prohibition on InstallAll for the single missing-TitleDir case. Only the separate same-origin loopback confirmation body authorizes even probing the global installer. TitleDir remains preferred and its API errors are preserved. Global registration follows successful staging and fsync. It may register other staged applications. The phone listener cannot authorize it.
+
+Accept group write only on the owner-controlled system parent. Reserve the final title name with exclusive `mkdirat` and verify the owner marker before staging. Existing bytes and legacy partial entries are preserved. If the first run is interrupted before writing the owner marker, a retry leaves the unclaimed directory untouched. H-13 remains required to establish registration results and side effects on target hardware.

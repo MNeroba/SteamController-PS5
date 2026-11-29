@@ -2,6 +2,19 @@
 
 DEV entries describe software and build verification. They do not establish physical PS5 compatibility. The dev.1–dev.9 and v1.0.0-experimental.1/.2 GitHub releases and tags were removed during the 1.0.0 Experimental consolidation; the entries below remain historical records and their assets are archived outside the repository.
 
+## v1.6.4-experimental
+
+2026-11-29 · Experimental development release. Physical PS5 verification remains pending.
+
+### Bug Fixes
+
+- Media tile setup now accepts an owner-controlled, group-writable `/user/app`, as reported on FW 13.20 in [issue #11](https://github.com/MNeroba/SteamController-PS5/issues/11). First installation reserves the title directory without replacing an existing entry.
+- Automatic Media tile registration uses the per-title installer only. When that API is unavailable, the console WebUI offers a separately confirmed global installer retry that may also register other staged applications. A failed per-title registration still reports the original platform error.
+
+### New Features / Improvements
+
+None.
+
 ## v1.6.3-experimental
 
 2026-11-28 · Experimental development release. Host and SDK verification only.
