@@ -1,10 +1,12 @@
-# Current — 1.6.4 Experimental candidate (2026-11-29)
+# Current — 1.6.4 Experimental (2026-11-29)
 
 ## Issue #11 tile registration fix
 
 The owner approved the experimental release with an exact-title-only startup and a separately confirmed console WebUI fallback. The adapter leaves files alone if no TitleDir is available on startup. Explicit loopback approval permits InstallAll when TitleDir is absent, after owned assets are staged. The system parent accepts `0770` with the expected owner. Exclusive directory creation preserves existing entries and the final path must have a valid owner marker.
 
-The reported FW 13.20 success applies to the reporter's build (EXTERNAL_HARDWARE). Revised FW 13.20/13.60 registration and other staged-title effects are NOT_RUN/H-13. Next release step: verify exact-source push Host, SDK and secret scans, dispatch the DEV workflow and verify the downloaded assets.
+The reported FW 13.20 success applies to the reporter's build (EXTERNAL_HARDWARE). Revised FW 13.20/13.60 registration and other staged-title effects are NOT_RUN/H-13. Published experimental [v1.6.4-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.4-experimental) from `2157aabf234e654eddae4916d8cbb7a73eb63537` by [DEV workflow](https://github.com/MNeroba/SteamController-PS5/actions/runs/46284100811) at 2026-11-29T16:30:26Z. Verified the tag, seven downloaded assets and one ELF. `SteamController-PS5-v1.6.4-experimental.elf` is 2,242,456 bytes with SHA-256 `eb0cb0aa5efea725d0f1b7443f0b45fa8c26d3112343e7320b28f6a49ea49cf7`.
+
+Next: collect the [requested FW 13.20 retest](https://github.com/MNeroba/SteamController-PS5/issues/11#issuecomment-7258960646) and record the exact ELF/source and installer outcome under [H-13](../docs/TEST_PLAN.md#h-13--optional-settings-tile-on-measured-fw-1360).
 
 ## v1.6.3 phone profile editing — 2026-11-28
 
