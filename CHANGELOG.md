@@ -4,7 +4,7 @@ DEV entries describe software and build verification. They do not establish phys
 
 ## v1.6.5-experimental
 
-2026-12-01 · Experimental candidate prepared after the issue #12 startup audit. Physical PS5 verification remains pending; FW 13.60 compatibility is not claimed.
+2026-12-01 · Experimental release following the issue #12 startup audit. Physical PS5 verification remains pending; FW 13.60 compatibility is not claimed.
 
 ### Bug Fixes
 

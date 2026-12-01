@@ -1,5 +1,12 @@
 # Issues and blockers — project register
 
+## 2026-12-01 — open issue review after v1.6.5
+
+- Exactly three repository issues remain open: [#10 GTA VI feedback](https://github.com/MNeroba/SteamController-PS5/issues/10), [#11 FW 13.20 Media tile](https://github.com/MNeroba/SteamController-PS5/issues/11), and [#12 FW 13.60 first launch/tile](https://github.com/MNeroba/SteamController-PS5/issues/12). No new reporter retest was present at review time; none should be closed on host/build evidence alone.
+- #10: the attached v1.0.0 log had game hooks disabled. The previous owner reply pointed to v1.6.2. [Follow-up](https://github.com/MNeroba/SteamController-PS5/issues/10#issuecomment-7302491976) now requests an exact v1.6.5 USB-C/Puck retest with game hooks enabled and sanitized feedback lines. Classic RemoteSetting being optional does not prove GTA VI PS5-native haptics work.
+- #11: the prior owner reply pointed to v1.6.4 and no FW 13.20 retest followed. [Follow-up](https://github.com/MNeroba/SteamController-PS5/issues/11#issuecomment-7302493470) gives the current ELF digest and asks whether the tile appears in Media before/after any separately confirmed global fallback. v1.6.5 adds safe recovery of interrupted owned staging; H-13 remains NOT_RUN.
+- #12: the [v1.6.5 fix and log request](https://github.com/MNeroba/SteamController-PS5/issues/12#issuecomment-7302025646) is current. Await the reporter's measured console result and logs; the identified first-run source defect remains only a plausible explanation for that specific report.
+
 ## 2026-12-01 — issue #12 code fix published; physical cause still unconfirmed
 
 - `VERIFIED_CODE` / `VERIFIED_HOST_TEST`: clean first run now prepares `/data/ghostpad` before PID Lock. The live instance's log cannot be rotated by a duplicate launch; a stale PID is reclaimable. Early stages report errno to kernel logging. A missing file sink does not block the controller manager. Fault injection and full normal/ASan/UBSan suites passed; see the dated TEST_LOG and [audit](../docs/development/ISSUE12_REGRESSION_AUDIT_2026-12-01.md).
