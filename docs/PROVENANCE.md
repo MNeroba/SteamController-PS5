@@ -141,6 +141,19 @@ Reviewed for API/behavior facts only; no implementation code was copied.
 
 These are engineering references; their licenses and notices remain their own.
 
+## Issue #12 startup and AppInstUtil ABI audit — 2026-12-01
+
+No implementation was copied. The following pinned public sources were used to check export availability and C-level declarations:
+
+| Fact | Source and scope |
+|---|---|
+| FW 13.60 export inventory | [xdCloudy/PS5-13.60-Function-Stub-Library, commit `0a2789c582b5bd973a68fb919a07779006ac3dd2`, `data/firmware-13.60/`](https://github.com/xdCloudy/PS5-13.60-Function-Stub-Library/tree/0a2789c582b5bd973a68fb919a07779006ac3dd2/data/firmware-13.60). The pinned libc, kernel, Pad and AppInstUtil JSONL exports are inventory evidence, not a physical-console ABI test. |
+| AppInstUtil C declarations and calls | [itsPLK/ps5-payload-manager `src/app_installer.c`, commit `bd94739daf344362c8b41b27bd40ad7cbb7e03e6`](https://github.com/itsPLK/ps5-payload-manager/blob/bd94739daf344362c8b41b27bd40ad7cbb7e03e6/src/app_installer.c). API signatures and call shape only; no implementation copied. |
+| AppInstallAll fallback signature/call | [ItsBlurf/BFpilot `app_installer.c`, revision `0eeb6f4`](https://github.com/ItsBlurf/BFpilot/tree/0eeb6f4). Public source uses `int (*)(void *)` and calls it with `NULL`; this remains an upstream source claim and does not prove the console ABI. |
+| Optional Pad API | [FW 13.60 libScePad export inventory at the pinned commit](https://github.com/xdCloudy/PS5-13.60-Function-Stub-Library/blob/0a2789c582b5bd973a68fb919a07779006ac3dd2/data/firmware-13.60/libscepad-190bd602e9.jsonl) lists `scePadVirtualDeviceGetRemoteSetting` / `LKXfw7VJYqg` as exported on FW 13.60, with unknown signature. Current code resolves it by name at runtime and does not add it to ELF imports. |
+
+The source-level callback types in `settings_tile_ps5.c` match the cited AppInstUtil call shapes: Initialize/Terminate take no arguments; TitleDir takes two strings and an opaque pointer; InstallAll takes an opaque pointer. The export inventory confirms Initialize, Terminate and InstallAll on 13.60, but records TitleDir as historical rather than confirmed. `int32_t` return storage is the same 32-bit machine ABI as the upstream `int` declarations on the PS5 x86-64 target. Physical invocation and undocumented structures remain unverified. AppInstUtil is loaded only for a tile request; `dlclose` is checked and a failed handle is retained/reused rather than acquiring more references on retries.
+
 ## Controller outline gallery — 2026-11-28
 
 The SVG curves in `payload/web/controllers/layouts.json` were drawn against the four owner-authorized WebPs listed above. The images in `docs/images/remap/` are new Chromium screenshots of the generated WebUI served by the loopback host fixture. The same artwork rights and attribution apply.

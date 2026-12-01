@@ -60,6 +60,8 @@
 #include "diag_once.h"
 #include "runtime_control.h"
 #include "runtime_instance.h"
+#include "runtime_startup.h"
+#include "runtime_remote_setting.h"
 #include "credential_kernel.h"
 #include "runtime_policy.h"
 #include "runtime_features.h"
@@ -73,7 +75,6 @@
 
 /* ── Logging ──────────────────────────────────────────────────────────── */
 #define LOG_DIR  "/data/ghostpad"
-#define LOG_PATH "/data/ghostpad/gc_status.log"
 #define PID_PATH "/data/ghostpad/gc_main.pid"
 #define LOG_MAX  480
 
@@ -97,19 +98,43 @@ static int submit_virtual(int32_t h,const ScePadData *p){
 }
 
 static int g_pid_lock_fd = -1;
+static storage_status_t g_log_open_status;
+
+static void startup_klog_error(const char *stage, int error) {
+    char line[256];
+    runtime_startup_format_error(line, sizeof(line), stage, error);
+#ifdef __PROSPERO__
+    klog_printf("%s", line);
+#else
+    (void)fprintf(stderr, "%s", line);
+#endif
+}
+
+static void startup_klog_storage(const char *stage,
+                                 const storage_status_t *status) {
+    char full_stage[112];
+    snprintf(full_stage, sizeof(full_stage), "%s/%s",
+             stage ? stage : "storage",
+             status ? storage_stage_name(status->stage) : "unknown");
+    startup_klog_error(full_stage, status ? status->error : EIO);
+}
 
 void ghostpad_status_log_reset(void) {
     pthread_mutex_lock(&g_log_lock);
-    if (g_log_fd >= 0) { close(g_log_fd); g_log_fd = -1; }
-    /* Same private no-follow policy as credentials and profiles: a planted
-     * symlink or foreign file disables the file sink instead of being used. */
-    int dir = private_directory_open(LOG_DIR);
-    if (dir >= 0) close(dir);
-    rename(LOG_PATH, LOG_PATH ".prev");      /* keep the previous run (e.g. after a crash) */
-    int fd = dir < 0 ? -1 : open(LOG_PATH, O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC, 0600);
-    if (fd >= 0 && fchmod(fd, 0600) != 0) { close(fd); fd = -1; }
-    g_log_fd = fd;
+    int result = 0;
+    if (g_log_fd >= 0) {
+        storage_failure(&g_log_open_status, STORAGE_LOG_ARGUMENT, EALREADY);
+        result = -1;
+    } else {
+        int fd = runtime_log_open_after_lock(LOG_DIR, g_pid_lock_fd,
+                                             "gc_status.log",
+                                             "gc_status.log.prev",
+                                             &g_log_open_status);
+        if (fd < 0) result = -1;
+        else g_log_fd = fd;
+    }
     pthread_mutex_unlock(&g_log_lock);
+    (void)result;
 }
 
 void ghostpad_status_log(const char *fmt, ...) {
@@ -122,13 +147,22 @@ void ghostpad_status_log(const char *fmt, ...) {
         (uint64_t)log_now.tv_sec*1000u+(uint64_t)log_now.tv_nsec/1000000u:0;
     diagnostics_log(buf,log_ms);
     klog_printf("%s", buf);
+    int file_log_failed = 0;
+    storage_status_t file_log_status;
     pthread_mutex_lock(&g_log_lock);
     if (g_log_fd >= 0) {
         size_t n = strnlen(buf, sizeof(buf));
-        write(g_log_fd, buf, n);
-        if (n && buf[n-1] != '\n') write(g_log_fd, "\n", 1);
+        if (runtime_log_write(g_log_fd, buf, n, &file_log_status) != 0 ||
+            (n && buf[n-1] != '\n' &&
+             runtime_log_write(g_log_fd, "\n", 1, &file_log_status) != 0)) {
+            int failed_fd = g_log_fd;
+            g_log_fd = -1;
+            (void)close(failed_fd);
+            file_log_failed = 1;
+        }
     }
     pthread_mutex_unlock(&g_log_lock);
+    if (file_log_failed) startup_klog_storage("logging", &file_log_status);
 }
 #define gp_log(...) ghostpad_status_log("[GC] " __VA_ARGS__)
 
@@ -144,7 +178,6 @@ extern int32_t scePadSetProcessPrivilege(int32_t privilege);
 extern int32_t scePadVirtualDeviceAddDevice(void *param, int32_t deviceType);
 extern int32_t scePadVirtualDeviceDeleteDevice(int32_t handle);
 extern int32_t scePadVirtualDeviceInsertData(int32_t handle, const void *padData);
-extern int32_t scePadVirtualDeviceGetRemoteSetting(int32_t handle, void *setting);
 extern int32_t sceKernelSendNotificationRequest(int unk0, void *req, size_t size, int unk1);
 
 #define VIRTUAL_DEVICE_TYPE_DUALSENSE 3
@@ -157,6 +190,7 @@ static credential_kernel_scope_t g_runtime_credentials =
     CREDENTIAL_KERNEL_SCOPE_INITIALIZER;
 static gc_diag_once_t g_vdi_error_log = GC_DIAG_ONCE_INIT;
 static gc_diag_once_t g_direct_hid_transient_log = GC_DIAG_ONCE_INIT;
+static gc_diag_once_t g_notification_error_log = GC_DIAG_ONCE_INIT;
 /* One global Add transaction. Owner authorizes LibrePad-style event correlation
  * for dev.5; this is explicitly weaker than a direct ABI receipt. */
 static pthread_mutex_t g_vda_create_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -167,6 +201,11 @@ static struct {
     int active, cancelled;
 } g_pending_vda;
 #define VDA_ASYNC_HANDLE (-2)
+static runtime_remote_setting_fn g_remote_setting_fn;
+static int g_remote_setting_resolve_error;
+static pthread_once_t g_remote_setting_once = PTHREAD_ONCE_INIT;
+static gc_diag_once_t g_remote_setting_diag = GC_DIAG_ONCE_INIT;
+static gc_diag_once_t g_remote_setting_dlclose_diag = GC_DIAG_ONCE_INIT;
 /* Pre-Add refusal: no AddDevice was issued, so the registry must clear the
  * reservation instead of setting its lifetime ambiguity latch. */
 #define VDA_CREATE_SKIPPED (-3)
@@ -202,11 +241,20 @@ static void signal_stop_handler(int signal_number) {
 
 /* ── Notification ─────────────────────────────────────────────────────── */
 typedef struct { char _unk[45]; char message[3075]; } NotifyRequest;
-static void notify(const char *fmt, ...) {
+static int notify(const char *fmt, ...) {
     NotifyRequest req; va_list ap;
     memset(&req, 0, sizeof(req));
     va_start(ap, fmt); vsnprintf(req.message, sizeof(req.message), fmt, ap); va_end(ap);
-    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+    errno = 0;
+    int result = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+    int error = errno;
+    if (result != 0 && gc_diag_once_claim(&g_notification_error_log)) {
+        startup_klog_error("notification/send", error);
+        gp_log("startup stage=notification/send failed result=0x%08x errno=%d (%s)\n",
+               (unsigned)result, error, error ? strerror(error) : "none");
+    }
+    errno = error;
+    return result;
 }
 
 /* Connection notices share a bounded limiter; enrollment notifications bypass it. */
@@ -470,37 +518,85 @@ static void inject_pad(slot_registry_token_t token, int slot,
  * haptics are converted to DualSense haptic audio and leave the motors at 0,
  * so this only restores classic vibration; game hooks remain the only path
  * for PS5 haptics. Hooks own the rumble state while their worker is active. */
+static int remote_setting_lookup(const char *name, void **address,
+                                 void *context) {
+    (void)context;
+    if (!name || !address) { errno = EINVAL; return -1; }
+    *address = NULL;
+    void *module = dlopen("libScePad.sprx", RTLD_NOW | RTLD_LOCAL);
+    if (!module) { errno = ENOSYS; return -1; }
+    void *resolved = dlsym(module, name);
+    int saved_error = resolved ? 0 : ENOSYS;
+    int close_result = dlclose(module);
+    if (!resolved) { errno = saved_error; return -1; }
+    /* libScePad is also a required ELF dependency. If dlclose reports an
+     * error, this one-time lookup cannot accumulate references on later polls. */
+    if (close_result != 0 && gc_diag_once_claim(&g_remote_setting_dlclose_diag))
+        gp_log("optional API stage=remote-setting/dlclose failed errno=%d (%s); one lookup retained until process exit\n",
+               errno, strerror(errno));
+    *address = resolved;
+    return 0;
+}
+
+static void remote_setting_resolve_once(void) {
+    if (runtime_remote_setting_resolve(remote_setting_lookup, NULL,
+                                       &g_remote_setting_fn) != 0)
+        g_remote_setting_resolve_error = errno ? errno : ENOSYS;
+}
+
 static void poll_remote_rumble(slot_registry_token_t token,
                                usb_session_state_t *session, int slot) {
     (void)slot;
     if (!session) return;
+    if (!sc2_haptic_session_is_owner(token)) {
+        session->remote_active = 0;
+        return;
+    }
     if (game_hooks_worker_active()) {
-        if (session->remote_active) {
-            sc2_haptic_rumble_set(0, 0);
-            session->remote_active = 0;
-        }
+        runtime_remote_setting_stop(&session->remote_active,
+                                    sc2_haptic_rumble_set);
         return;
     }
     slot_registry_entry_t entry;
     if (slot_registry_snapshot(&g_slots, token, &entry) != SLOT_REGISTRY_OK ||
-        !entry.virtual_ready || entry.virtual_handle <= 0)
+        !entry.virtual_ready || entry.virtual_handle <= 0) {
+        runtime_remote_setting_stop(&session->remote_active,
+                                    sc2_haptic_rumble_set);
         return;
+    }
     uint64_t now = 0;
-    if (monotonic_ms(&now) != 0) return;
+    if (monotonic_ms(&now) != 0) {
+        runtime_remote_setting_stop(&session->remote_active,
+                                    sc2_haptic_rumble_set);
+        return;
+    }
     if (session->remote_next_ms && now < session->remote_next_ms) return;
     session->remote_next_ms = now + 16;
-    uint8_t setting[256];
-    if (scePadVirtualDeviceGetRemoteSetting(entry.virtual_handle, setting) != 0)
+    int resolve_result = pthread_once(&g_remote_setting_once,
+                                      remote_setting_resolve_once);
+    if (resolve_result != 0) {
+        runtime_remote_setting_stop(&session->remote_active,
+                                    sc2_haptic_rumble_set);
+        if (gc_diag_once_claim(&g_remote_setting_diag))
+            gp_log("optional API stage=remote-setting/resolve failed error=%d (%s); controller remains active\n",
+                   resolve_result, strerror(resolve_result));
         return;
-    uint16_t left = 0, right = 0;
-    if (sc2_haptic_remote_values(setting, sizeof(setting), &left, &right) != 0)
-        return;
-    if (left || right) {
-        sc2_haptic_rumble_set(left, right);
-        session->remote_active = 1;
-    } else if (session->remote_active) {
-        sc2_haptic_rumble_set(0, 0);
-        session->remote_active = 0;
+    }
+    int32_t api_result = 0;
+    runtime_remote_result_t result = runtime_remote_setting_poll(
+        g_remote_setting_fn, entry.virtual_handle, &session->remote_active,
+        sc2_haptic_remote_values, sc2_haptic_rumble_set, &api_result);
+    if (result != RUNTIME_REMOTE_OK && result != RUNTIME_REMOTE_IDLE &&
+        gc_diag_once_claim(&g_remote_setting_diag)) {
+        if (result == RUNTIME_REMOTE_OPTIONAL_UNAVAILABLE)
+            gp_log("optional API stage=remote-setting/resolve unavailable errno=%d (%s); vibration forwarding disabled; controller remains active\n",
+                   g_remote_setting_resolve_error,
+                   strerror(g_remote_setting_resolve_error));
+        else if (result == RUNTIME_REMOTE_READ_FAILED)
+            gp_log("optional API stage=remote-setting/read failed result=0x%08x; vibration stopped\n",
+                   (unsigned)api_result);
+        else
+            gp_log("optional API stage=remote-setting/decode failed; vibration stopped\n");
     }
 }
 
@@ -1569,7 +1665,10 @@ main_loop: ;
     usb_input_watchdog_init(&input_watchdog, (uint64_t)input_now.tv_sec * 1000u + (uint64_t)input_now.tv_nsec / 1000000u);
     while (!runtime_is_stopping() && !power_session_paused(&g_power)) {
         pending_vda_poll(sc2_link && !sc2_parked && !game_hooks_input_active());
-        if (sc2_link && !sc2_parked && !sc2_pause_is_active())
+        int remote_poll_allowed = sc2_link && !sc2_parked && !sc2_pause_is_active();
+        runtime_remote_setting_stop_if_inactive(remote_poll_allowed,
+            &session.remote_active, sc2_haptic_rumble_set);
+        if (remote_poll_allowed)
             poll_remote_rumble(slot_token, &session, slot);
         if (clock_gettime(CLOCK_MONOTONIC, &input_now) != 0) goto reinit;
         uint64_t loop_ms = (uint64_t)input_now.tv_sec * 1000u +
@@ -1818,7 +1917,10 @@ exit_slot:
     diagnostics_usb_snapshot(slot_token,&usb_resources,watchdog_expired);
     /* Clear shared Steam state only while this generation still owns it.
      * An idle scanner must never neutralize another active controller. */
-    session.remote_active = 0;
+    if (owns_session && sc2_haptic_session_is_owner(slot_token))
+        runtime_remote_setting_stop(&session.remote_active,
+                                    sc2_haptic_rumble_set);
+    else session.remote_active = 0;
     if (owns_session && sc2_haptic_session_is_owner(slot_token)) {
         game_hooks_feed(NULL, 0);
         sc2_status_set_input(0, 0); sc2_status_set_haptics(0, -1);
@@ -2135,9 +2237,13 @@ static int restore_runtime_credentials(void) {
     return -1;
 }
 
-static int fail_startup(const char *reason) {
+static int fail_startup(const char *stage, const char *reason,
+                        int result, int error) {
+    startup_klog_error(stage, error);
     diagnostics_startup(reason,-1);
-    gp_log("startup aborted: %s\n", reason);
+    gp_log("startup abort: stage=%s result=0x%08x errno=%d (%s): %s\n",
+           stage, (unsigned)result, error,
+           error ? strerror(error) : "no errno set", reason);
     if (restore_runtime_credentials() != 0)
         gp_log("startup abort: credentials remain elevated until process exit\n");
     if (remove_pid_file_if_owned() != 0)
@@ -2279,37 +2385,75 @@ int main(void) {
     struct sigaction stop_action;
 
     runtime_control_reset();
+    storage_status_t startup_storage;
+    if (runtime_workdir_prepare(LOG_DIR, &startup_storage) != 0) {
+        startup_klog_storage("workdir", &startup_storage);
+        return 1;
+    }
     memset(&stop_action, 0, sizeof(stop_action));
     stop_action.sa_handler = signal_stop_handler;
     sigemptyset(&stop_action.sa_mask);
 
-    if (slot_registry_init(&g_slots) != SLOT_REGISTRY_OK) {
-        gp_log("slot registry initialization failed\n");
+    errno = 0;
+    int registry_result = slot_registry_init(&g_slots);
+    int registry_error = errno;
+    if (registry_result != SLOT_REGISTRY_OK) {
+        startup_klog_error("slot-registry/init", registry_error);
+        gp_log("startup stage=slot-registry/init failed result=%d errno=%d (%s)\n",
+               registry_result, registry_error,
+               registry_error ? strerror(registry_error) : "no errno set");
         return 1;
     }
     if (sigaction(SIGTERM, &stop_action, NULL) != 0 ||
         sigaction(SIGINT, &stop_action, NULL) != 0) {
-        gp_log("signal handler installation failed errno=%d\n", errno);
+        int error = errno;
+        startup_klog_error("signal-handlers", error);
         slot_registry_destroy(&g_slots);
         return 1;
     }
-    if (runtime_instance_acquire(PID_PATH, &g_pid_lock_fd) != 0) {
-        gp_log("refusing startup: runtime PID lock unavailable or another recorded process is alive (errno=%d)\n", errno);
-        return fail_startup("runtime PID lock unavailable");
+    if (runtime_instance_acquire_report(PID_PATH, &g_pid_lock_fd,
+                                        &startup_storage) != 0) {
+        startup_klog_storage("pid-lock", &startup_storage);
+        slot_registry_destroy(&g_slots);
+        return 1;
     }
     /* Rotate only after this process owns the instance lock, so a duplicate
      * launch cannot destroy the live instance's diagnostics. */
     ghostpad_status_log_reset();
+    if (g_log_fd < 0) {
+        startup_klog_storage("logging", &g_log_open_status);
+        gp_log("file logging unavailable stage=%s errno=%d (%s); continuing with kernel and memory diagnostics\n",
+               storage_stage_name(g_log_open_status.stage),
+               g_log_open_status.error,
+               g_log_open_status.error ? strerror(g_log_open_status.error)
+                                       : "no errno set");
+    } else {
+        gp_log("startup stage=pid-lock acquired; file logging ready\n");
+    }
     gp_log("SteamController-PS5 %s starting — one active Steam session\n",STEAMCONTROLLER_VERSION);
-    notify("SteamController-PS5: starting — connect Steam Controller by USB-C or Valve Puck");
+    ret = notify("SteamController-PS5: starting — connect Steam Controller by USB-C or Valve Puck");
+    if (ret != 0) {
+        gp_log("startup stage=notification failed result=0x%08x\n", (unsigned)ret);
+    } else {
+        gp_log("startup stage=notification accepted\n");
+    }
 
     load_runtime_policy(&g_runtime_policy);
     bridge_probe_set_policy(g_runtime_policy.enable_bridge_probe);
     diagnostics_runtime("initializing services",0,kernel_get_fw_version(),&g_runtime_policy);
     diagnostics_webui(0);
 
+    errno = 0;
     ret=sceUserServiceInitialize(NULL);
-    gp_log("UserService initialization ret=0x%08x\n",(unsigned)ret);
+    int user_service_error = errno;
+    if (ret != 0) {
+        startup_klog_error("user-service/initialize", user_service_error);
+        gp_log("startup stage=user-service/initialize failed result=0x%08x errno=%d (%s); continuing user discovery\n",
+               (unsigned)ret, user_service_error,
+               user_service_error ? strerror(user_service_error) : "no errno set");
+    } else {
+        gp_log("startup stage=user-service/initialize accepted\n");
+    }
     int initial_result=sceUserServiceGetInitialUser(&userId);
     int foreground_result=sceUserServiceGetForegroundUser(&fgUser);
     int32_t logged_users[4]={-1,-1,-1,-1};
@@ -2327,14 +2471,33 @@ int main(void) {
     gp_log("UserService initial/foreground/list results=%d/%d/%d; no automatic virtual-user binding\n",
         initial_result,foreground_result,list_result);
 
+    errno = 0;
     credential_guard_result_t credential_result = elevate_credentials();
+    int credential_error = errno;
     if (credential_result != CREDENTIAL_GUARD_OK)
-        return fail_startup(credential_guard_result_name(credential_result));
+        return fail_startup("credentials/elevate",
+                            credential_guard_result_name(credential_result),
+                            credential_result, credential_error);
 
-    ret=scePadInit(); gp_log("scePadInit: 0x%08x\n", ret);
-    if (ret != 0) return fail_startup("scePadInit failed");
-    ret=scePadSetProcessPrivilege(1); gp_log("scePadSetProcessPrivilege: 0x%08x\n", ret);
-    if (ret != 0) return fail_startup("scePadSetProcessPrivilege(1) failed");
+    errno = 0;
+    ret=scePadInit();
+    int pad_init_error = errno;
+    gp_log("startup stage=pad/init result=0x%08x errno=%d (%s)\n",
+           (unsigned)ret, pad_init_error,
+           pad_init_error ? strerror(pad_init_error) : "no errno set");
+    if (ret != 0)
+        return fail_startup("pad/init", "scePadInit failed", ret,
+                            pad_init_error);
+    errno = 0;
+    ret=scePadSetProcessPrivilege(1);
+    int pad_privilege_error = errno;
+    gp_log("startup stage=pad/set-process-privilege result=0x%08x errno=%d (%s)\n",
+           (unsigned)ret, pad_privilege_error,
+           pad_privilege_error ? strerror(pad_privilege_error) : "no errno set");
+    if (ret != 0)
+        return fail_startup("pad/set-process-privilege",
+                            "scePadSetProcessPrivilege(1) failed", ret,
+                            pad_privilege_error);
 
     /* The optional hand-off observer is separate from the bounded, dedicated
      * pending-registration reader. Passive hand-off observation
@@ -2362,21 +2525,34 @@ int main(void) {
         ds_handoff_start();
     if (g_runtime_policy.enable_webui &&
         !g_signal_stop && !runtime_is_stopping()) {
-        if (webui_start(notify_str) != 0)
-            gp_log("webui unavailable; controller startup continues\n");
+        gp_log("startup stage=webui starting\n");
+        errno = 0;
+        ret = webui_start(notify_str);
+        int webui_error = errno;
+        if (ret != 0) {
+            int reported_error = webui_error ? webui_error : EIO;
+            startup_klog_error("webui/start", reported_error);
+            gp_log("startup stage=webui/start failed result=%d errno=%d (%s); controller startup continues\n",
+                   ret, reported_error, strerror(reported_error));
+        } else {
+            gp_log("startup stage=webui ready\n");
+        }
     }
     gp_log("safe mode defaults: game-memory probe/hooks and DualSense hand-off require explicit runtime-policy opt-in; WebUI is loopback-only without a code; USB accepts only Steam Controller 2026 identities\n");
     if (!g_runtime_policy.enable_game_hooks)
         gp_log("in-game vibration/trigger feedback unavailable: ENABLE_GAME_HOOKS=0; manual WebUI haptics still work\n");
 
     /* Start controller manager — handles all detection, VDA creation, USB threads */
-    if (!g_signal_stop && !runtime_is_stopping() &&
-        pthread_create(&g_manager_tid, NULL, controller_manager_thread, NULL)==0) {
-        g_manager_started = 1;
-        gp_log("Manager thread started\n");
-    } else {
-        if (!g_signal_stop && !runtime_is_stopping()) {
-            gp_log("manager: failed to start; no USB controllers will be managed\n");
+    if (!g_signal_stop && !runtime_is_stopping()) {
+        gp_log("startup stage=controller-manager starting\n");
+        int manager_result = pthread_create(&g_manager_tid, NULL,
+                                            controller_manager_thread, NULL);
+        if (manager_result == 0) {
+            g_manager_started = 1;
+            gp_log("startup stage=controller-manager ready\n");
+        } else {
+            gp_log("startup stage=controller-manager failed error=%d (%s); no USB controllers will be managed\n",
+                   manager_result, strerror(manager_result));
             startup_result = 1;
         }
     }

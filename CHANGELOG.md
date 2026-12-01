@@ -2,6 +2,22 @@
 
 DEV entries describe software and build verification. They do not establish physical PS5 compatibility. The dev.1–dev.9 and v1.0.0-experimental.1/.2 GitHub releases and tags were removed during the 1.0.0 Experimental consolidation; the entries below remain historical records and their assets are archived outside the repository.
 
+## v1.6.5-experimental
+
+2026-12-01 · Experimental candidate prepared after the issue #12 startup audit. Physical PS5 verification remains pending; FW 13.60 compatibility is not claimed.
+
+### Bug Fixes
+
+- Create and validate `/data/ghostpad` before opening the PID lock, report startup file errors by stage/errno to kernel logging, and rotate logs only after acquiring the lock.
+- Check file-log open, rotation and write results. If the file sink fails after the PID lock is acquired, keep kernel and in-memory diagnostics active and continue controller startup.
+- Resolve `scePadVirtualDeviceGetRemoteSetting` dynamically as an optional API; stop owned vibration after read/decode errors or controller-session loss.
+- Make AppInstUtil a short-lived optional module, report each registration stage, and preserve existing or unowned Media-tile files on interrupted attempts.
+- Allow diagnostics through the PS5 loopback WebUI when the Media tile is absent; the controller manager starts independently of WebUI and tile-registration failures.
+
+### New Features / Improvements
+
+- Add fault-injection coverage for work-directory setup, PID-lock acquisition, log rotation/writes, optional RemoteSetting and Media-tile registration/recovery.
+
 ## v1.6.4-experimental
 
 2026-11-29 · Experimental development release. Physical PS5 verification remains pending.

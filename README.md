@@ -48,7 +48,7 @@ The host preview shows the current source. The four separate views highlight eve
 
 1. Download the current experimental ELF and its matching checksum. [ELF](https://github.com/MNeroba/SteamController-PS5/releases/download/dev/v1.6.4-experimental/SteamController-PS5-v1.6.4-experimental.elf) · [SHA-256 file](https://github.com/MNeroba/SteamController-PS5/releases/download/dev/v1.6.4-experimental/SteamController-PS5-v1.6.4-experimental.elf.sha256)
 2. Verify the checksum, keep your native DualSense handy, and load the ELF with your compatible development loader. [Loading guide](docs/development/LOADING.md)
-3. Connect your Steam Controller over USB-C or through the official Puck. When the per-title installer is available, the payload tries to add **Steam Controller Settings** to PS5 Media on first launch. If the tile is missing, open the PS5 WebUI at `http://127.0.0.1:8090/` and choose **Settings & help → Create tile on PS5**. The global installer requires separate confirmation and may register other staged applications.
+3. Connect your Steam Controller over USB-C or through the official Puck. When the per-title installer is available, the payload tries to add **Steam Controller Settings** to PS5 Media on first launch. If the tile is missing, open an available browser on the PS5 itself and enter `http://127.0.0.1:8090/`; the tile is not needed to reach diagnostics or retry setup. The global installer requires separate confirmation and may register other staged applications.
 
 ### Edit from your phone
 
@@ -60,7 +60,7 @@ The screenshot uses an example address and PIN. Use the values shown on your PS5
 
 Phone access starts off, lasts up to one hour and can be ended from **On phone → Turn off**. The code is valid for five minutes and one use. Phone access uses local HTTP and is limited to existing profile edits. [Phone setup and limits](docs/development/LOADING.md#edit-from-your-phone)
 
-For troubleshooting, open **Settings & help → Diagnostics** to copy or download a report with build, USB and virtual-controller status. Review the report before sharing it. [Report a problem](.github/ISSUE_TEMPLATE/bug_report.yml)
+For troubleshooting, open **Settings & help → Diagnostics** to copy or download a report with build, USB and virtual-controller status. If the Media tile is absent, type `http://127.0.0.1:8090/` in an available PS5 browser while the payload is running. The app log files are `/data/ghostpad/gc_status.log` and `/data/ghostpad/gc_status.log.prev`; retrieve them with the console file-transfer tool already in use if the WebUI is unavailable. Review logs before sharing. [Report a problem](.github/ISSUE_TEMPLATE/bug_report.yml)
 
 ## How it fits together
 

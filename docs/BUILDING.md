@@ -67,7 +67,7 @@ shasum -a 256 payload/ghost-control-ps5.elf
 
 `build_info.h` and `settings_tile_assets.h` are generated and untracked too. Build identity is derived from the checked-out source; modified/unknown trees must not be described as the published release. Release automation supplies the selected full `SOURCE_SHA` and `DEV_VERSION`; do not override them to mislabel local changes.
 
-The internal ELF/data paths retain upstream names for compatibility. Current published experimental assets use `SteamController-PS5-v1.0.0-experimental.elf`. The internal build output remains `ghost-control-ps5.elf`. Separate toolchains/paths may produce different debug metadata; no claim of byte-identical ELF across platforms is made. Asset embedding is deterministic.
+The internal ELF/data paths retain upstream names for compatibility. The latest published experimental asset is `SteamController-PS5-v1.6.4-experimental.elf`; local release candidates can be newer. The internal build output remains `ghost-control-ps5.elf`. Separate toolchains/paths may produce different debug metadata; no claim of byte-identical ELF across platforms is made. Asset embedding is deterministic.
 
 ## Host and sanitizer checks
 

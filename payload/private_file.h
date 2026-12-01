@@ -11,17 +11,8 @@
 #include <unistd.h>
 #include "storage_status.h"
 
-static inline int private_directory_open_report(const char *path, storage_status_t *status) {
-    storage_status_clear(status);
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+static inline int private_directory_validate_fd(int fd, storage_status_t *status) {
     struct stat st;
-    if (fd < 0 && errno == ENOENT) {
-        if (mkdir(path, 0700) != 0 && errno != EEXIST)
-            return storage_failure(status, STORAGE_DIRECTORY_CREATE, errno);
-        fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    }
-    if (fd < 0)
-        return storage_failure(status, STORAGE_DIRECTORY_OPEN, errno);
     storage_stage_t stage=STORAGE_OK; int error=0;
     if (fstat(fd, &st)) { stage=STORAGE_DIRECTORY_STAT; error=errno; }
     else if (!S_ISDIR(st.st_mode)) { stage=STORAGE_DIRECTORY_TYPE; error=EINVAL; }
@@ -37,6 +28,30 @@ static inline int private_directory_open_report(const char *path, storage_status
     }
     if (stage!=STORAGE_OK) { close(fd); return storage_failure(status,stage,error); }
     return fd;
+}
+static inline int private_directory_open_existing_report(const char *path,
+                                                         storage_status_t *status) {
+    storage_status_clear(status);
+    if (!path || !path[0])
+        return storage_failure(status, STORAGE_ARGUMENT, EINVAL);
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return storage_failure(status, STORAGE_DIRECTORY_OPEN, errno);
+    return private_directory_validate_fd(fd, status);
+}
+static inline int private_directory_open_report(const char *path, storage_status_t *status) {
+    storage_status_clear(status);
+    if (!path || !path[0])
+        return storage_failure(status, STORAGE_ARGUMENT, EINVAL);
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT) {
+        if (mkdir(path, 0700) != 0 && errno != EEXIST)
+            return storage_failure(status, STORAGE_DIRECTORY_CREATE, errno);
+        fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (fd < 0)
+        return storage_failure(status, STORAGE_DIRECTORY_OPEN, errno);
+    return private_directory_validate_fd(fd, status);
 }
 static inline int private_directory_open(const char *path) {
     return private_directory_open_report(path,NULL);

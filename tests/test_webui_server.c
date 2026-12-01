@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <errno.h>
+#include <pthread.h>
 static int storage_write_failure;
 static int injected_sync(int fd) {
     if(storage_write_failure){errno=ENOSPC;return -1;}
@@ -18,12 +19,24 @@ static int injected_sync(int fd) {
 #undef fsync
 static int tile_path_state;
 static int bind_failure;
+static unsigned pthread_create_calls;
+static unsigned fail_pthread_create_call;
+static int notification_errno;
 static int injected_bind(int fd, const struct sockaddr *address, socklen_t length);
+static int injected_pthread_create(pthread_t *thread,
+                                  const pthread_attr_t *attributes,
+                                  void *(*start)(void *), void *argument) {
+    ++pthread_create_calls;
+    if (fail_pthread_create_call == pthread_create_calls) return EAGAIN;
+    return pthread_create(thread, attributes, start, argument);
+}
 static char auth_dir[128] __attribute__((unused));
 #define WEBUI_AUTH_DIRECTORY auth_dir
 #define WEBUI_PORT 0
 #define bind injected_bind
+#define pthread_create injected_pthread_create
 #include "../payload/webui.c"
+#undef pthread_create
 #undef bind
 static int injected_bind(int fd, const struct sockaddr *address, socklen_t length) {
     if (bind_failure) { errno = EADDRINUSE; return -1; }
@@ -42,6 +55,7 @@ int settings_tile_create(settings_tile_scope_t scope,char *message,size_t capaci
 int settings_tile_is_registered(void) { return tile_path_state==1 ? 1 : tile_path_state==2 ? -1 : 0; }
 static void capture_notification(const char *message) {
     ++notifications; snprintf(notification, sizeof(notification), "%s", message);
+    if (notification_errno) errno = notification_errno;
 }
 int gc_game_name(const char *id, char *out, size_t n) { (void)id; if (n) *out=0; return -1; }
 static char icon_fixture_path[128];
@@ -232,8 +246,16 @@ int main(void) {
     assert(!loopback_host("evil.example")); assert(!loopback_host("localhost.evil"));
     assert(!loopback_host("127.0.0.1.evil")); assert(!loopback_host("localhost:abc"));
     assert(!loopback_host("localhost:1")); assert(!loopback_host("127.0.0.1:1"));
-    bind_failure=1; assert(webui_start(capture_notification)==-1);
-    bind_failure=0; assert(webui_start(capture_notification)==0);
+    bind_failure=1; notification_errno=EBUSY; errno=0;
+    assert(webui_start(capture_notification)==-1&&errno==EADDRINUSE);
+    bind_failure=0; fail_pthread_create_call=pthread_create_calls+1; errno=0;
+    assert(webui_start(capture_notification)==-1&&errno==EAGAIN);
+    fail_pthread_create_call=pthread_create_calls+2;
+    assert(webui_start(capture_notification)==0);
+    assert(!g_tile_thread_started&&strstr(notification,"installer could not start"));
+    assert(webui_stop()==0);
+    fail_pthread_create_call=0; notification_errno=0;
+    assert(webui_start(capture_notification)==0);
     struct sockaddr_in local; socklen_t len=sizeof(local);
     assert(getsockname(g_listener,(struct sockaddr*)&local,&len)==0);
     assert(ntohl(local.sin_addr.s_addr)==INADDR_LOOPBACK);

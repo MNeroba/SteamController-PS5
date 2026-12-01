@@ -2,6 +2,8 @@
 
 Current prerelease: [v1.6.4-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.4-experimental). Use its one ELF and matching checksum. The FW 13.20 result in issue #11 applies to the reporter's patch. This release still needs controlled console verification.
 
+The local v1.6.5-experimental candidate adds the issue #12 startup and diagnostics fixes, but has not been published. Use only an acknowledged release asset for console tests; do not treat a local candidate build as firmware-verified.
+
 
 **Experimental development build. Not verified on physical PS5 hardware. PS5 firmware 13.60 is the intended test environment, not a confirmed compatible firmware. Use at your own risk.**
 
@@ -69,7 +71,9 @@ For a test report, record the exact payload SHA, ELF checksum, SDK, measured con
 
 The same ELF contains the icon and fixed Media/deeplink metadata. The first-run worker attempts registration automatically without touching a pre-existing title directory. A successful installer return is not proof that the tile appears or opens on a particular firmware. See [SETTINGS_TILE.md](SETTINGS_TILE.md) for errors and retry. The tile opens settings; it does not start the payload. Remove it using the normal console Delete action.
 
-From the on-console WebUI, Settings & help → Diagnostics → Download Diagnostic Report exports bounded, filtered application details. Review the report before sharing it. Native PS5 download behavior is unverified.
+The Media tile is not required for diagnostics. While the payload is running, open an available browser on the PS5 itself (for example through the system's browser entry point) and enter `http://127.0.0.1:8090/`. From the WebUI, **Settings & help → Diagnostics → Download Diagnostic Report** exports bounded, filtered application details; **Troubleshooting log → Copy log** copies the sanitized application log. Review the report before sharing. Native PS5 browser/download behavior is unverified.
+
+The file logs are `/data/ghostpad/gc_status.log` (current run) and `/data/ghostpad/gc_status.log.prev` (previous run). If the WebUI does not start, use the console file-transfer tool already available in the test setup to retrieve those two files. A failed file-log sink is reported to kernel logging; controller startup continues after the PID lock has been acquired. If the work directory or PID lock itself is unavailable, the payload stops before claiming controller ownership and reports the failure to kernel logging.
 
 Pending virtual-controller identification remains experimental; keep other virtual-controller payloads stopped. Press Steam/PS and follow the console picker. Native DualSense coexistence and USB/rest-wake cleanup remain unverified. Avoid repeated reloads when ownership is unresolved.
 

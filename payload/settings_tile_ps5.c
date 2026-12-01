@@ -15,7 +15,9 @@
 #include <errno.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #ifdef __PROSPERO__
@@ -31,13 +33,15 @@
 #define TILE_NID_ALL   "+scQA5stvjs"
 
 typedef struct {
-    int (*initialize)(void);
-    int (*terminate)(void);
-    int (*install)(const char *,const char *,void *);
-    int (*install_all)(void *);
+    int32_t (*initialize)(void);
+    int32_t (*terminate)(void);
+    int32_t (*install)(const char *,const char *,void *);
+    int32_t (*install_all)(void *);
     int used_global;
     int code;
 } tile_api_t;
+static pthread_mutex_t g_tile_module_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *g_retained_tile_module;
 
 static int register_staged_tile(void *context) {
     tile_api_t *api=context;
@@ -81,10 +85,6 @@ static int resolve(void *module,const char *nid,const char *name,void *function,
                                            : symbol(module,name,function,size);
 }
 
-/* The installer module is a system SPRX. Keeping it mapped for the payload
- * lifetime avoids an unload that can fail and must not disable later retries:
- * registration is a user-visible, retryable action and no files are changed
- * when the capability probe fails. */
 static int append(char *message,size_t capacity,const char *text) {
     size_t used=strnlen(message,capacity);
     if(used>=capacity)return 0;
@@ -107,8 +107,14 @@ int settings_tile_is_registered(void) {
 int settings_tile_create(settings_tile_scope_t scope,char *message,size_t capacity) {
     if(!message||!capacity)return -1;
     message[0]='\0';
-    void *module=dlopen("libSceAppInstUtil.sprx",RTLD_NOW|RTLD_LOCAL);
-    if(!module){snprintf(message,capacity,"Optional tile installer unavailable; controller payload is unaffected");return -1;}
+    pthread_mutex_lock(&g_tile_module_lock);
+    void *module=g_retained_tile_module;
+    errno=0;
+    if(!module)module=dlopen("libSceAppInstUtil.sprx",RTLD_NOW|RTLD_LOCAL);
+    if(!module){int error=errno?errno:ENOSYS;snprintf(message,capacity,
+        "Tile registration stage=appinst/dlopen unavailable errno=%d (%s); controller payload is unaffected",
+        error,strerror(error));pthread_mutex_unlock(&g_tile_module_lock);return -1;}
+    int result=-1, initialized=0, terminated=0;
     tile_api_t api={0};
     int have_init=resolve(module,TILE_NID_INIT,"sceAppInstUtilInitialize",
                           &api.initialize,sizeof(api.initialize))==0;
@@ -118,50 +124,91 @@ int settings_tile_create(settings_tile_scope_t scope,char *message,size_t capaci
                            &api.install,sizeof(api.install))==0;
     if(!have_init||!have_term){
         snprintf(message,capacity,
-                 "Required tile installer API unavailable (%s%s); no files changed; retry is safe",
+                 "Tile registration stage=appinst/resolve unavailable (%s%s); no files changed; retry is safe",
                  have_init?"":"initialize",have_term?"":have_init?"terminate":" and terminate");
-        return -1;
+        goto cleanup;
     }
     if(!have_title){
         if(scope!=SETTINGS_TILE_ALLOW_GLOBAL){
             snprintf(message,capacity,
-                     "TitleDir unavailable. Open Settings & help in the PS5 WebUI to confirm a global installer retry. No files changed");
-            return SETTINGS_TILE_NEEDS_GLOBAL;
+                     "TitleDir unavailable (stage=appinst/resolve/title-dir). Open Settings & help in PS5 WebUI to confirm a global installer retry. No files changed");
+            result=SETTINGS_TILE_NEEDS_GLOBAL;
+            goto cleanup;
         }
         if(resolve(module,TILE_NID_ALL,"sceAppInstUtilAppInstallAll",
                    &api.install_all,sizeof(api.install_all))!=0){
-            snprintf(message,capacity,"Global tile installer unavailable; no files changed");
-            return -1;
+            snprintf(message,capacity,"Tile registration stage=appinst/resolve/install-all unavailable; no files changed");
+            goto cleanup;
         }
     }
     int code=api.initialize();
     if(code){
-        snprintf(message,capacity,"Tile initialization failed (0x%08x); no files changed; retry is safe",(unsigned)code);
-        return -1;
+        snprintf(message,capacity,"Tile initialization failed at stage=appinst/initialize result=0x%08x; no files changed; retry is safe",(unsigned)code);
+        goto cleanup;
     }
+    initialized=1;
     int user=open("/user",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int app=user<0?-1:openat(user,"app",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int app_errno=app<0?errno:0;
-    int result=app<0?SETTINGS_TILE_FILES_FAILED:settings_tile_install(app,settings_icon,sizeof(settings_icon),
-        settings_param,sizeof(settings_param),register_staged_tile,&api);
-    if(app>=0&&close(app))result=SETTINGS_TILE_FILES_FAILED;
-    if(user>=0&&close(user))result=SETTINGS_TILE_FILES_FAILED;
-    int terminated=api.terminate();
+    settings_tile_status_t file_status={"ok",0};
+    result=app<0?SETTINGS_TILE_FILES_FAILED:settings_tile_install_report(
+        app,settings_icon,sizeof(settings_icon),settings_param,sizeof(settings_param),
+        register_staged_tile,&api,&file_status);
+    if(app>=0&&close(app)) {
+        result=SETTINGS_TILE_FILES_FAILED;
+        file_status.stage="app-parent/close";file_status.error=errno;
+    }
+    if(user>=0&&close(user)) {
+        result=SETTINGS_TILE_FILES_FAILED;
+        file_status.stage="user/close";file_status.error=errno;
+    }
+    terminated=api.terminate();
+    initialized=0;
     if(result==SETTINGS_TILE_REGISTER_FAILED)
-        snprintf(message,capacity,"Tile registration failed (0x%08x)%s. Owned assets retained",(unsigned)api.code,
+        snprintf(message,capacity,"Tile registration stage=appinst/%s failed result=0x%08x%s. Owned assets retained",
+                 api.used_global?"install-all":"title-dir",(unsigned)api.code,
                  api.used_global?" via the global installer fallback":"; no global install attempted");
     else if(result&&app<0)
-        snprintf(message,capacity,"Tile files could not be safely prepared: /user/app open failed (errno %d). Nothing changed",app_errno);
+        snprintf(message,capacity,"Tile registration stage=%s failed errno=%d (%s). No unsafe files changed",
+                 user<0?"user/open":"app-parent/open",app_errno,strerror(app_errno?app_errno:EIO));
     else if(result)
-        snprintf(message,capacity,"Tile files could not be safely prepared (ownership/permission check or final sync). Existing files preserved");
+        snprintf(message,capacity,"Tile registration file stage=%s failed errno=%d (%s). Existing files preserved",
+                 file_status.stage?file_status.stage:"unknown",file_status.error,
+                 file_status.error?strerror(file_status.error):"no errno set");
     else if(terminated)
-        snprintf(message,capacity,"Registration accepted via %s, but installer cleanup failed (0x%08x). Verify the tile on console",
+        snprintf(message,capacity,"Registration accepted via %s, but installer cleanup failed at stage=appinst/terminate result=0x%08x. Verify the tile on console",
                  api.used_global?"the global installer fallback":"TitleDir",(unsigned)terminated);
     else if(api.used_global)
         snprintf(message,capacity,"Registration accepted via the global installer fallback (TitleDir unavailable); staged titles in /user/app may also be registered. Check Steam Controller Settings in PS5 Media");
     else snprintf(message,capacity,"Registration accepted. Check Steam Controller Settings in PS5 Media. FW 13.60 runtime is unverified");
     if(terminated && result) append(message,capacity,"; installer cleanup also failed");
-    /* A failed Terminate/unload never invalidates an accepted registration and
-     * never blocks a later retry. */
-    return result?-1:0;
+    if(!result&&file_status.stage&&strcmp(file_status.stage,"ok")!=0) {
+        char diagnostic[160];
+        snprintf(diagnostic,sizeof(diagnostic),"; stage=%s errno=%d (%s)",
+                 file_status.stage,file_status.error,
+                 file_status.error?strerror(file_status.error):"no errno set");
+        append(message,capacity,diagnostic);
+    }
+cleanup:
+    if(initialized) {
+        terminated=api.terminate();
+        if(terminated)append(message,capacity,"; installer Terminate failed");
+    }
+    errno=0;
+    int close_result=dlclose(module);
+    int close_error=errno;
+    if(close_result!=0) {
+        /* Retain and reuse a failed-to-close handle instead of dlopen'ing a
+         * fresh reference on the next retry. This bounds references at one. */
+        g_retained_tile_module=module;
+        char close_message[96];
+        snprintf(close_message,sizeof(close_message),"; stage=appinst/dlclose failed errno=%d (%s)",
+                 close_error,close_error?strerror(close_error):"no errno set");
+        append(message,capacity,close_message);
+    } else g_retained_tile_module=NULL;
+    pthread_mutex_unlock(&g_tile_module_lock);
+    /* A failed Terminate/dlclose never invalidates an accepted registration
+     * and never prevents the controller manager from starting. */
+    return result==SETTINGS_TILE_NEEDS_GLOBAL?SETTINGS_TILE_NEEDS_GLOBAL:
+           (result? -1:0);
 }

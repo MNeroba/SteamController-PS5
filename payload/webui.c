@@ -415,6 +415,7 @@ static void dispatch(int fd, const webui_http_request_t *request_ptr, char *body
         }
         char message[256];
         int installed = settings_tile_create(scope, message, sizeof(message));
+        LOG("tile: manual registration result=%d: %s\n", installed, message);
         if (installed == SETTINGS_TILE_NEEDS_GLOBAL) {
             REPLY_TXT(fd, 409, message); return;
         }
@@ -941,9 +942,10 @@ static void *automatic_tile_thread(void *unused) {
 
 int webui_start(webui_notify_fn notify) {
     if(!g_webui_thread_started)diagnostics_webui(-1);
-    if (g_webui_thread_started) return -1;
+    if (g_webui_thread_started) { errno=EALREADY; return -1; }
     if (!notify) {
         LOG("webui: disabled; local notification callback unavailable\n");
+        errno=EINVAL;
         return -1;
     }
     int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -952,12 +954,35 @@ int webui_start(webui_notify_fn notify) {
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET; address.sin_port = htons(WEBUI_PORT);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (s < 0 || s >= FD_SETSIZE ||
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != 0 ||
-        bind(s, (struct sockaddr *)&address, sizeof(address)) != 0 || listen(s, 8) != 0) {
-        LOG("webui: listener initialization failed errno=%d\n", errno);
-        if (s >= 0) close(s);
-        notify("SteamController-PS5 — WebUI unavailable: socket/bind/listen failed"); return -1;
+    const char *failure_stage = NULL;
+    int failure_error = 0;
+    if (s < 0) {
+        failure_stage = "socket";
+        failure_error = errno ? errno : EIO;
+    } else if (s >= FD_SETSIZE) {
+        failure_stage = "descriptor-limit";
+        failure_error = EMFILE;
+    } else if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != 0) {
+        failure_stage = "setsockopt";
+        failure_error = errno ? errno : EIO;
+    } else if (bind(s, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        failure_stage = "bind";
+        failure_error = errno ? errno : EIO;
+    } else if (listen(s, 8) != 0) {
+        failure_stage = "listen";
+        failure_error = errno ? errno : EIO;
+    }
+    if (failure_stage) {
+        if (s >= 0) (void)close(s);
+        LOG("webui: stage=%s failed errno=%d (%s)\n", failure_stage,
+            failure_error, strerror(failure_error));
+        char notification_message[192];
+        snprintf(notification_message, sizeof(notification_message),
+                 "SteamController-PS5 — WebUI unavailable at stage %s: %s",
+                 failure_stage, strerror(failure_error));
+        notify(notification_message);
+        errno = failure_error;
+        return -1;
     }
     memset(g_clients, 0, sizeof(g_clients));
     g_listener = s;
@@ -970,20 +995,33 @@ int webui_start(webui_notify_fn notify) {
     atomic_store(&g_webui_stopping, 0);
     int result = pthread_create(&g_webui_thread, NULL, server_thread, NULL);
     if (result != 0) {
-        close(s); g_listener = -1;
-        LOG("webui: server thread failed (%d)\n", result);
-        notify("SteamController-PS5 — WebUI unavailable: server thread failed"); return -1;
+        (void)close(s); g_listener = -1;
+        LOG("webui: stage=thread-create failed result=%d errno=%d (%s)\n",
+            result, result, strerror(result));
+        char notification_message[192];
+        snprintf(notification_message, sizeof(notification_message),
+                 "SteamController-PS5 — WebUI unavailable at stage thread-create: %s",
+                 strerror(result));
+        notify(notification_message);
+        errno = result;
+        return -1;
     }
     g_webui_thread_started = 1;
     diagnostics_webui(1);
     notify("SteamController-PS5 — WebUI ready on PS5 (localhost:8090)");
     g_tile_notify=notify;
     pthread_mutex_lock(&g_tile_lock);g_tile_done=0;pthread_mutex_unlock(&g_tile_lock);
-    if (pthread_create(&g_tile_thread,NULL,automatic_tile_thread,NULL)==0)
+    int tile_result=pthread_create(&g_tile_thread,NULL,automatic_tile_thread,NULL);
+    if (tile_result==0)
         g_tile_thread_started=1;
     else {
-        LOG("tile: automatic installer thread could not start\n");
-        notify("SteamController-PS5: automatic Media tile installer could not start");
+        LOG("tile: stage=worker-create failed result=%d errno=%d (%s); WebUI/controller continue\n",
+            tile_result,tile_result,strerror(tile_result));
+        char notification_message[192];
+        snprintf(notification_message, sizeof(notification_message),
+                 "SteamController-PS5: automatic Media tile installer could not start: %s",
+                 strerror(tile_result));
+        notify(notification_message);
     }
     LOG("webui: loopback listener ready on port %u; phone access off\n", g_listener_port);
     return 0;

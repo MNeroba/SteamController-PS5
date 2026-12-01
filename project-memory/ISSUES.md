@@ -1,5 +1,18 @@
 # Issues and blockers — project register
 
+## 2026-12-01 — issue #12 code fix candidate; physical cause still unconfirmed
+
+- `VERIFIED_CODE` / `VERIFIED_HOST_TEST`: clean first run now prepares `/data/ghostpad` before PID Lock. The live instance's log cannot be rotated by a duplicate launch; a stale PID is reclaimable. Early stages report errno to kernel logging. A missing file sink does not block the controller manager. Fault injection and full normal/ASan/UBSan suites passed; see the dated TEST_LOG and [audit](../docs/development/ISSUE12_REGRESSION_AUDIT_2026-12-01.md).
+- `VERIFIED_CODE` / `VERIFIED_PS5_BUILD`: optional RemoteSetting is dynamically resolved and absent from mandatory ELF imports. Loss of controller/link or a failed/invalid API read stops classic rumble. TitleDir remains exact-title only; AppInstallAll still needs separate same-origin confirmation. Interrupted owned tile staging can be retried without deleting foreign entries.
+- `BLOCKED`: AppInstUtil C signatures match pinned public use and 13.60 export names/NIDs are recorded, but actual ABI, launch, registration, native notification and controller behavior on FW 13.60 require H-13 physical testing. Issue #12 still lacks exact ELF digest and logs. Request current/previous `gc_status.log`, diagnostic report or loader/kernel output; see audit retrieval steps. No compatibility claim.
+
+## 2026-11-30 — issue #12: v1.6.4 / FW 13.60 report (unconfirmed)
+
+- The issue reports missing tile, startup notification and Steam Controller input, but the observation field says “Host tests or browser fixture”; source SHA and sanitized evidence are absent. It says “home screen,” while the implementation registers the tile under Media. Do not treat it as a reproduced hardware defect or attribute a root cause yet.
+- Compared release source `dev/v1.0.0-experimental` (`f5208adb9608a589708f3f9d2f987ff0857e07bc`) with v1.6.4 source `2157aabf234e654eddae4916d8cbb7a73eb63537`. v1.0.0 already used automatic TitleDir-only registration and had no global fallback. v1.6.4 preserves TitleDir-only startup, permits the reported group-write `/user/app` mode `0770`, and adds InstallAll only after separate same-origin loopback consent. If TitleDir cannot resolve, no automatic tile is expected; this alone should not disable USB input.
+- v1.5 added NID-first resolution for installer Initialize/Terminate, and v1.6.4 adds the optional global API. These dynamic native calls are host-stub/build tested but not validated on FW 13.60 hardware; a target ABI/runtime failure remains possible, not established. The launch notification wrapper ignores the native notification return code, so its absence alone is inconclusive.
+- Next evidence: correct the observed-location field; provide measured FW/model, loader and version, exact ELF SHA-256, transport/controller, on-console `Diagnostics` report, current/previous troubleshooting logs, or loader output if the WebUI never starts. H-13 remains NOT_RUN.
+
 ## 2026-11-29 — issue #11: Media tile on FW 13.20
 
 - **TILE-01 FIXED (code/host):** startup attempts TitleDir only. A confirmed same-origin loopback WebUI request can use InstallAll after staging when TitleDir is unavailable. Other staged titles may also be registered. ADR-073 records the owner-approved scope.

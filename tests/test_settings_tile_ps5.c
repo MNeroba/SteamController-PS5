@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
 #include <assert.h>
+#include <errno.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -16,14 +17,20 @@ int sceAppInstUtilInitialize(void);
 int sceAppInstUtilTerminate(void);
 int sceAppInstUtilAppInstallTitleDir(const char *,const char *,void *);
 int sceAppInstUtilAppInstallAll(void *);
-static int missing_module,module_marker;
+static int missing_module,module_marker,module_refs,module_opens,module_closes,close_failures;
 /* Independent availability of every firmware NID and public name. */
 enum {API_INIT=1,API_TERM=2,API_TITLE=4,API_ALL=8};
 static int nid_mask,name_mask;
 int settings_tile_test_nid_lookup(const char *nid,void *function,size_t size);
 static void *fixture_dlopen(const char *name,int flags) {
  assert(!strcmp(name,"libSceAppInstUtil.sprx")&&flags==(RTLD_NOW|RTLD_LOCAL));
- return missing_module?NULL:&module_marker;
+ if(missing_module)return NULL;
+ module_refs++;module_opens++;return &module_marker;
+}
+static int fixture_dlclose(void *module) {
+ assert(module==&module_marker&&module_refs>0);module_closes++;
+ if(close_failures){close_failures--;errno=EBUSY;return -1;}
+ module_refs--;return 0;
 }
 static void *fixture_dlsym(void *module,const char *name) {
  assert(module==&module_marker);
@@ -35,12 +42,14 @@ static void *fixture_dlsym(void *module,const char *name) {
  return (name_mask&bit)?address:NULL;
 }
 #define dlopen fixture_dlopen
+#define dlclose fixture_dlclose
 #define dlsym fixture_dlsym
 #define open fixture_open
 #define SETTINGS_TILE_TEST
 #include "../payload/settings_tile_ps5.c"
 #undef open
 #undef dlopen
+#undef dlclose
 #undef dlsym
 int settings_tile_test_nid_lookup(const char *nid,void *function,size_t size) {
  void *address=NULL;int bit=0;
@@ -77,7 +86,8 @@ int main(void) {
  assert(strstr(message,"unavailable"));
  missing_module=0;
  assert(settings_tile_create(SETTINGS_TILE_EXACT_ONLY,message,sizeof(message))==-1&&initialized==0);
- assert(strstr(message,"Required tile installer API unavailable")&&strstr(message,"retry is safe"));
+ assert(strstr(message,"stage=appinst/resolve unavailable")&&strstr(message,"retry is safe"));
+ assert(module_refs==0&&module_opens==module_closes);
 
  /* Prepare the owned /user/app skeleton. */
  int user=open(root,O_RDONLY|O_DIRECTORY);assert(user>=0);assert(mkdirat(user,"app",0770)==0);
@@ -144,6 +154,14 @@ int main(void) {
  terminate_result=0;
  assert(settings_tile_create(SETTINGS_TILE_EXACT_ONLY,message,sizeof(message))==0);
  assert(strstr(message,"Registration accepted"));
+
+ /* Failed dlclose holds exactly one cached reference. A retry reuses that
+  * module handle rather than incrementing the loader refcount again. */
+ close_failures=1;int opens_before_close_retry=module_opens;
+ assert(settings_tile_create(SETTINGS_TILE_EXACT_ONLY,message,sizeof(message))==0);
+ assert(module_refs==1&&strstr(message,"dlclose failed"));
+ assert(settings_tile_create(SETTINGS_TILE_EXACT_ONLY,message,sizeof(message))==0);
+ assert(module_refs==0&&module_opens==opens_before_close_retry+1&&module_closes==module_opens+1);
 
  /* Termination is still mandatory: a missing Terminate fails closed even
   * when a registration API resolved. */

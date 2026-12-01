@@ -7,6 +7,18 @@
 #define SETTINGS_TILE_CONFIRM_GLOBAL SETTINGS_TILE_CONFIRM " ALLOW GLOBAL"
 #define SETTINGS_TILE_FILES_FAILED (-1)
 #define SETTINGS_TILE_REGISTER_FAILED (-2)
+typedef struct {
+    const char *stage; /* Fixed internal label, never a path or user value. */
+    int error;         /* errno for file steps, platform result otherwise. */
+} settings_tile_status_t;
+#ifdef SETTINGS_TILE_TEST
+int settings_tile_test_fault(const char *stage);
+#endif
+int settings_tile_install_report(int app_fd, const unsigned char *icon,
+                                 size_t icon_size, const unsigned char *param,
+                                 size_t param_size,
+                                 int (*register_title)(void *), void *context,
+                                 settings_tile_status_t *status);
 /* app_fd is an already validated /user/app directory (temp directory on host).
  * Never overwrites existing bytes. Failed registration retains owned assets,
  * because the platform may already have partially registered the title. */

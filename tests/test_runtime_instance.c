@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -17,6 +18,7 @@
 
 static int checks;
 static int failures;
+static int write_recorded_pid(const char *path, pid_t pid);
 
 #define CHECK(condition) do { \
     ++checks; \
@@ -26,6 +28,128 @@ static int failures;
         ++failures; \
     } \
 } while (0)
+
+typedef enum {
+    PID_FAULT_NONE, PID_FAULT_OPEN, PID_FAULT_STAT, PID_FAULT_TYPE,
+    PID_FAULT_OWNER, PID_FAULT_LINKS, PID_FAULT_LOCK, PID_FAULT_MODE,
+    PID_FAULT_SEEK, PID_FAULT_READ, PID_FAULT_CHECK, PID_FAULT_TRUNCATE,
+    PID_FAULT_WRITE
+} pid_fault_kind_t;
+typedef struct { pid_fault_kind_t kind; int fired; } pid_fault_t;
+
+static int injected_open(const char *path,int flags,mode_t mode,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_OPEN) {
+        fault->fired=1;errno=EACCES;return -1;
+    }
+    return open(path,flags,mode);
+}
+static int injected_fstat(int fd,struct stat *st,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_STAT) {
+        fault->fired=1;errno=EIO;return -1;
+    }
+    int result=fstat(fd,st);
+    if(result==0&&!fault->fired&&fault->kind==PID_FAULT_TYPE) {
+        fault->fired=1;st->st_mode=(st->st_mode&07777)|S_IFDIR;
+    } else if(result==0&&!fault->fired&&fault->kind==PID_FAULT_OWNER) {
+        fault->fired=1;st->st_uid=(uid_t)(geteuid()+1);
+    } else if(result==0&&!fault->fired&&fault->kind==PID_FAULT_LINKS) {
+        fault->fired=1;st->st_nlink=2;
+    }
+    return result;
+}
+static int injected_flock(int fd,int operation,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_LOCK&&
+       operation==(LOCK_EX|LOCK_NB)) {
+        fault->fired=1;errno=EWOULDBLOCK;return -1;
+    }
+    return flock(fd,operation);
+}
+static int injected_fchmod(int fd,mode_t mode,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_MODE) {
+        fault->fired=1;errno=EPERM;return -1;
+    }
+    return fchmod(fd,mode);
+}
+static off_t injected_lseek(int fd,off_t offset,int whence,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_SEEK) {
+        fault->fired=1;errno=EIO;return -1;
+    }
+    return lseek(fd,offset,whence);
+}
+static ssize_t injected_read(int fd,void *buffer,size_t length,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_READ) {
+        fault->fired=1;errno=EIO;return -1;
+    }
+    return read(fd,buffer,length);
+}
+static int injected_kill(pid_t pid,int signal_number,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_CHECK) {
+        (void)pid;(void)signal_number;fault->fired=1;errno=EIO;return -1;
+    }
+    return kill(pid,signal_number);
+}
+static int injected_ftruncate(int fd,off_t length,void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_TRUNCATE) {
+        fault->fired=1;errno=ENOSPC;return -1;
+    }
+    return ftruncate(fd,length);
+}
+static ssize_t injected_write(int fd,const void *buffer,size_t length,
+                              void *context) {
+    pid_fault_t *fault=context;
+    if(!fault->fired&&fault->kind==PID_FAULT_WRITE) {
+        fault->fired=1;errno=EIO;return -1;
+    }
+    return write(fd,buffer,length);
+}
+static int injected_close(int fd,void *context) {
+    (void)context;return close(fd);
+}
+
+static void pid_fault_case(pid_fault_kind_t kind,storage_stage_t expected,
+                           int seed_pid) {
+    char directory[]="/tmp/steam-controller-pidfault-XXXXXX";
+    CHECK(mkdtemp(directory)!=NULL);
+    char path[256];snprintf(path,sizeof(path),"%s/runtime.pid",directory);
+    if(seed_pid)CHECK(write_recorded_pid(path,999999)==0);
+    pid_fault_t fault={.kind=kind};
+    runtime_instance_ops_t ops={
+        .open_fn=injected_open,.fstat_fn=injected_fstat,
+        .flock_fn=injected_flock,.fchmod_fn=injected_fchmod,
+        .lseek_fn=injected_lseek,.read_fn=injected_read,
+        .kill_fn=injected_kill,.ftruncate_fn=injected_ftruncate,
+        .write_fn=injected_write,.close_fn=injected_close,.context=&fault
+    };
+    int lock_fd=-1;storage_status_t report;
+    errno=0;
+    CHECK(runtime_instance_acquire_report_with_ops(path,&lock_fd,&report,&ops)==-1);
+    CHECK(lock_fd==-1&&report.stage==expected&&report.error!=0&&fault.fired);
+    if(access(path,F_OK)==0)CHECK(unlink(path)==0);
+    CHECK(rmdir(directory)==0);
+}
+
+static void test_pid_lock_faults_are_staged(void) {
+    pid_fault_case(PID_FAULT_OPEN,STORAGE_PID_OPEN,0);
+    pid_fault_case(PID_FAULT_STAT,STORAGE_PID_STAT,0);
+    pid_fault_case(PID_FAULT_TYPE,STORAGE_PID_TYPE,0);
+    pid_fault_case(PID_FAULT_OWNER,STORAGE_PID_OWNER,0);
+    pid_fault_case(PID_FAULT_LINKS,STORAGE_PID_LINKS,0);
+    pid_fault_case(PID_FAULT_LOCK,STORAGE_PID_LOCK,0);
+    pid_fault_case(PID_FAULT_MODE,STORAGE_PID_MODE,0);
+    pid_fault_case(PID_FAULT_SEEK,STORAGE_PID_SEEK,0);
+    pid_fault_case(PID_FAULT_READ,STORAGE_PID_READ,0);
+    pid_fault_case(PID_FAULT_CHECK,STORAGE_PID_CHECK,1);
+    pid_fault_case(PID_FAULT_TRUNCATE,STORAGE_PID_TRUNCATE,0);
+    pid_fault_case(PID_FAULT_WRITE,STORAGE_PID_WRITE,0);
+}
 
 static int write_recorded_pid(const char *path, pid_t pid) {
     char text[32];
@@ -56,7 +180,9 @@ static void test_single_instance_and_stale_pid(void) {
     snprintf(path, sizeof(path), "%s/runtime.pid", directory);
 
     int first_fd = -1;
-    CHECK(runtime_instance_acquire(path, &first_fd) == 0);
+    storage_status_t report;
+    CHECK(runtime_instance_acquire_report(path, &first_fd, &report) == 0);
+    CHECK(report.stage == STORAGE_OK && report.error == 0);
     CHECK(first_fd >= 0);
     CHECK(read_recorded_pid(path) == getpid());
     struct stat st;
@@ -64,7 +190,8 @@ static void test_single_instance_and_stale_pid(void) {
 
     int second_fd = -1;
     errno = 0;
-    CHECK(runtime_instance_acquire(path, &second_fd) == -1);
+    CHECK(runtime_instance_acquire_report(path, &second_fd, &report) == -1);
+    CHECK(report.stage == STORAGE_PID_LOCK && report.error != 0);
     CHECK(second_fd == -1);
     CHECK(runtime_instance_release(path, first_fd) == 0);
     CHECK(access(path, F_OK) == -1 && errno == ENOENT);
@@ -92,7 +219,8 @@ static void test_single_instance_and_stale_pid(void) {
     close(ready_pipe[0]);
     CHECK(write_recorded_pid(path, child) == 0);
     errno = 0;
-    CHECK(runtime_instance_acquire(path, &second_fd) == -1 && errno == EEXIST);
+    CHECK(runtime_instance_acquire_report(path, &second_fd, &report) == -1 && errno == EEXIST);
+    CHECK(report.stage == STORAGE_PID_CHECK && report.error == EEXIST);
     CHECK(kill(child, 0) == 0); /* A live unrelated PID was observed, not signaled. */
 
     char finish = 'X';
@@ -103,7 +231,8 @@ static void test_single_instance_and_stale_pid(void) {
           WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0);
 
     int stale_fd = -1;
-    CHECK(runtime_instance_acquire(path, &stale_fd) == 0);
+    CHECK(runtime_instance_acquire_report(path, &stale_fd, &report) == 0);
+    CHECK(report.stage == STORAGE_OK && report.error == 0);
     CHECK(read_recorded_pid(path) == getpid());
     CHECK(runtime_instance_release(path, stale_fd) == 0);
     CHECK(rmdir(directory) == 0);
@@ -141,7 +270,9 @@ static void test_malformed_pid_file_is_not_overwritten(void) {
     }
     int lock_fd = -1;
     errno = 0;
-    CHECK(runtime_instance_acquire(path, &lock_fd) == -1 && errno == EINVAL);
+    storage_status_t report;
+    CHECK(runtime_instance_acquire_report(path, &lock_fd, &report) == -1 && errno == EINVAL);
+    CHECK(report.stage == STORAGE_PID_READ && report.error == EINVAL);
     CHECK(lock_fd == -1);
     char contents[16] = {0};
     fd = open(path, O_RDONLY);
@@ -156,6 +287,7 @@ static void test_malformed_pid_file_is_not_overwritten(void) {
 }
 
 int main(void) {
+    test_pid_lock_faults_are_staged();
     test_single_instance_and_stale_pid();
     test_symlink_pid_path_is_rejected();
     test_malformed_pid_file_is_not_overwritten();

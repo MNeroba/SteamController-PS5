@@ -1,4 +1,18 @@
-# Current — 1.6.4 Experimental (2026-11-29)
+# Current — v1.6.5-experimental candidate (2026-12-01)
+
+## Issue #12 candidate and next action
+
+Local candidate based on `37914d770b7a585a1495b3ae1cbc06c554874914` fixes the clean-install `/data/ghostpad` / PID-lock ordering, rotates logs only after the lock, keeps kernel diagnostics when file logs fail, and dynamically resolves optional RemoteSetting. Rumble stops on API errors and controller loss. Media registration retries only owner-marked assets and keeps the separate loopback confirmation for AppInstallAll. Full comparison, ELF imports, AppInstUtil signature evidence and log collection: [Issue #12 audit](../docs/development/ISSUE12_REGRESSION_AUDIT_2026-12-01.md). Normal and ASan/UBSan host suites passed locally after the last source changes; see TEST_LOG for exact evidence. Cross-build passed with SDK v0.43 / LLVM 18. FW 13.60 runtime remains NOT_RUN and must not be described as compatible.
+
+Next: commit/push the complete candidate to main; require exact-source Host, PS5 and secret-scan CI success. The owner explicitly authorized experimental v1.6.5 publication on 2026-12-01; only then dispatch `dev-release.yml` with the tested full SHA, verify the acknowledged tag, seven assets, ELF checksum and embedded source, and post the requested short Issue #12 reply. Collect reporter's loader output and sanitized logs for physical H-13. No global Media registration was run.
+
+## Issue #12 — FW 13.60 report needs evidence (2026-11-30)
+
+Issue #12 reports no Media tile, startup notification, or controller input while naming v1.6.4/FW 13.60. The form instead marks “Host tests or browser fixture”; no full source SHA, attachment, or diagnostic log is present. The body says “home screen,” while this project registers the tile under Media. Treat the runtime report as unverified until the location mismatch is clarified.
+
+Compared the published v1.0.0 source `f5208adb9608a589708f3f9d2f987ff0857e07bc` with v1.6.4 source `2157aabf234e654eddae4916d8cbb7a73eb63537`. Startup still attempts only the per-title TitleDir registration. v1.6.4 adds an `AppInstallAll` fallback only after a separate same-origin loopback WebUI confirmation; if TitleDir is unavailable, the missing tile can be expected until that confirmation. v1.0.0 had no global fallback, so this is not a regression from that release. The v1.6.4 ELF SHA-256 is `eb0cb0aa5efea725d0f1b7443f0b45fa8c26d3112343e7320b28f6a49ea49cf7`.
+
+The installer runs in a separate worker and its ordinary failure path does not disable USB-manager startup. However, the newer NID-first initialization/termination calls and AppInstUtil behavior are still unverified on a console; a target ABI fault cannot be ruled out from host tests. The startup notification call also ignores its return value. Physical H-13 remains NOT_RUN. Next: clarify whether this was a real PS5 run, then obtain the exact loader/version, console model/build, ELF digest, on-console diagnostic report and current/previous troubleshooting logs.
 
 ## Issue #11 tile registration fix
 
