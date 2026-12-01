@@ -1,10 +1,11 @@
 # Issues and blockers — project register
 
-## 2026-12-01 — issue #12 code fix candidate; physical cause still unconfirmed
+## 2026-12-01 — issue #12 code fix published; physical cause still unconfirmed
 
 - `VERIFIED_CODE` / `VERIFIED_HOST_TEST`: clean first run now prepares `/data/ghostpad` before PID Lock. The live instance's log cannot be rotated by a duplicate launch; a stale PID is reclaimable. Early stages report errno to kernel logging. A missing file sink does not block the controller manager. Fault injection and full normal/ASan/UBSan suites passed; see the dated TEST_LOG and [audit](../docs/development/ISSUE12_REGRESSION_AUDIT_2026-12-01.md).
 - `VERIFIED_CODE` / `VERIFIED_PS5_BUILD`: optional RemoteSetting is dynamically resolved and absent from mandatory ELF imports. Loss of controller/link or a failed/invalid API read stops classic rumble. TitleDir remains exact-title only; AppInstallAll still needs separate same-origin confirmation. Interrupted owned tile staging can be retried without deleting foreign entries.
 - `BLOCKED`: AppInstUtil C signatures match pinned public use and 13.60 export names/NIDs are recorded, but actual ABI, launch, registration, native notification and controller behavior on FW 13.60 require H-13 physical testing. Issue #12 still lacks exact ELF digest and logs. Request current/previous `gc_status.log`, diagnostic report or loader/kernel output; see audit retrieval steps. No compatibility claim.
+- [v1.6.5-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.5-experimental) was published from `3e4b3702a0c868a6e0ab2905935c57204183f946`; ELF SHA-256 `0008fe0bda1d992a2f099e3a9f16efb5e2ebc9c7198a92e2f5d5186c7ca81857`. The reporter was sent [the short fix explanation and log request](https://github.com/MNeroba/SteamController-PS5/issues/12#issuecomment-7302025646). Actual console outcome remains open.
 
 ## 2026-11-30 — issue #12: v1.6.4 / FW 13.60 report (unconfirmed)
 

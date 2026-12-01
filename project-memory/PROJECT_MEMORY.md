@@ -1,5 +1,9 @@
 # Project memory — current continuation entry
 
+## Current — v1.6.5-experimental / Issue #12 (2026-12-01)
+
+Published [v1.6.5-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.5-experimental) from `3e4b3702a0c868a6e0ab2905935c57204183f946` after exact-source Host, PS5 and secret-scan success and repeated DEV normal/ASan/UBSan/Chromium/asset/SDK/checksum gates. The one ELF is 2,311,904 bytes, SHA-256 `0008fe0bda1d992a2f099e3a9f16efb5e2ebc9c7198a92e2f5d5186c7ca81857`. Issue #12 received [a short fix and log request](https://github.com/MNeroba/SteamController-PS5/issues/12#issuecomment-7302025646). The identified source-level first-run bug was PID-lock open before `/data/ghostpad` existed; its role in the reporter's FW 13.60 run remains unconfirmed. See [CURRENT_STATUS](CURRENT_STATUS.md), [TEST_LOG](TEST_LOG.md), [SESSION_LOG](SESSION_LOG.md) and the [regression audit](../docs/development/ISSUE12_REGRESSION_AUDIT_2026-12-01.md). Physical H-13 remains NOT_RUN. Next: collect the exact released ELF's sanitized logs and run controlled console tests; no global installation or FW compatibility claim was made.
+
 ## Current M1-252 — upstream comparison, 2026-11-03
 
 Source publication acknowledged: main `12fcd7ff1548ad6a1ffc0f5c61f3f2f04d9972fa`; exact-candidate Host41681210387/SDK41681210474/secret41681210935 completed/success. Complete314-file tree retains all313 baseline paths. Payload fixes are unreleased; published dev.7 remains sourcef4ec9ae and unchanged ELF digest9bc6e1672bc8d20c8e9fcff85359c976523bdf6296a64e1e92dae34e6d7edb73. No hardware test or new release. Documentation receipt leaves runtime/tests/workflows unchanged and gets automatic main CI.

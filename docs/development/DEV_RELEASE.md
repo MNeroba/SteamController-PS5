@@ -1,8 +1,8 @@
 # DEV prerelease procedure
 
-## v1.6.5-experimental candidate — 2026-12-01
+## Published v1.6.5-experimental — 2026-12-01
 
-The owner requested completion and publication of the Issue #12 first-run regression fix. The local candidate is based on `37914d770b7a585a1495b3ae1cbc06c554874914`; exact selected source SHA, CI receipt and release assets must be recorded after commit, push and workflow acknowledgement. The [regression audit](ISSUE12_REGRESSION_AUDIT_2026-12-01.md) covers the launch chain, v1.0.0 comparison, new ELF imports, AppInstUtil ABI evidence, recovery and diagnostic retrieval. Normal/sanitizer host suites and local SDK v0.43 cross-build passed after the latest code edits; see TEST_LOG for exact results. FW 13.60 runtime and H-13 remain NOT_RUN. The experimental warning remains mandatory.
+Published [v1.6.5-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.5-experimental) from `3e4b3702a0c868a6e0ab2905935c57204183f946` by [DEV workflow 46584215758](https://github.com/MNeroba/SteamController-PS5/actions/runs/46584215758) at 2026-12-01T05:39:41Z. Exact-source push gates passed: [Host 46583876274](https://github.com/MNeroba/SteamController-PS5/actions/runs/46583876274), [PS5 46583876342](https://github.com/MNeroba/SteamController-PS5/actions/runs/46583876342) and secret scan 46583876323. The workflow repeated normal/ASan/UBSan, Chromium, deterministic assets, SDK v0.43/LLVM 18 build, package and checksum gates. The seven downloaded assets matched GitHub digests. The single ELF is 2,311,904 bytes, SHA-256 `0008fe0bda1d992a2f099e3a9f16efb5e2ebc9c7198a92e2f5d5186c7ca81857`; its sidecar, metadata and embedded source/version match. The [regression audit](ISSUE12_REGRESSION_AUDIT_2026-12-01.md) covers launch, v1.0.0 comparison, imports, ABI limits and log retrieval. FW 13.60 runtime and H-13 remain NOT_RUN; experimental warning retained.
 
 ## Published v1.6.4-experimental — 2026-11-29
 

@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-Issue #12 names v1.6.4-experimental and FW 13.60, but its observation field says “Host tests or browser fixture”; it provides neither an ELF checksum nor a console log. Its “home screen” wording also differs from the Media location used by this project. The reported failure is `EXTERNAL_HARDWARE` and its cause remains unconfirmed. This audit compares published v1.0.0 source `f5208adb9608a589708f3f9d2f987ff0857e07bc` and ELF SHA-256 `3f2ed1f28122391bfda161db9d2221a645daa216993ae6c4edf1a44e69660c4c` with published v1.6.4 source `2157aabf234e654eddae4916d8cbb7a73eb63537` and ELF SHA-256 `eb0cb0aa5efea725d0f1b7443f0b45fa8c26d3112343e7320b28f6a49ea49cf7`. The local v1.6.5 candidate starts from `37914d770b7a585a1495b3ae1cbc06c554874914`.
+Issue #12 names v1.6.4-experimental and FW 13.60, but its observation field says “Host tests or browser fixture”; it provides neither an ELF checksum nor a console log. Its “home screen” wording also differs from the Media location used by this project. The reported failure is `EXTERNAL_HARDWARE` and its cause remains unconfirmed. This audit compares published v1.0.0 source `f5208adb9608a589708f3f9d2f987ff0857e07bc` and ELF SHA-256 `3f2ed1f28122391bfda161db9d2221a645daa216993ae6c4edf1a44e69660c4c` with published v1.6.4 source `2157aabf234e654eddae4916d8cbb7a73eb63537` and ELF SHA-256 `eb0cb0aa5efea725d0f1b7443f0b45fa8c26d3112343e7320b28f6a49ea49cf7`. Published v1.6.5 source is `3e4b3702a0c868a6e0ab2905935c57204183f946`; its ELF SHA-256 is `0008fe0bda1d992a2f099e3a9f16efb5e2ebc9c7198a92e2f5d5186c7ca81857`.
 
 ## Production launch chain
 

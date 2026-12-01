@@ -1,8 +1,8 @@
 # Experimental DEV build: loading and configuration
 
-Current prerelease: [v1.6.4-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.4-experimental). Use its one ELF and matching checksum. The FW 13.20 result in issue #11 applies to the reporter's patch. This release still needs controlled console verification.
+Current prerelease: [v1.6.5-experimental](https://github.com/MNeroba/SteamController-PS5/releases/tag/dev/v1.6.5-experimental). Use its one ELF and matching checksum. The FW 13.20 result in issue #11 applies to the reporter's patch. This release still needs controlled console verification.
 
-The local v1.6.5-experimental candidate adds the issue #12 startup and diagnostics fixes, but has not been published. Use only an acknowledged release asset for console tests; do not treat a local candidate build as firmware-verified.
+v1.6.5-experimental includes the Issue #12 startup and diagnostics fixes. The first-run failure path was identified in source; the reporter's FW 13.60 cause remains unconfirmed without logs.
 
 
 **Experimental development build. Not verified on physical PS5 hardware. PS5 firmware 13.60 is the intended test environment, not a confirmed compatible firmware. Use at your own risk.**
@@ -18,10 +18,10 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 
    ```sh
    # Linux
-   ELF=SteamController-PS5-v1.6.4-experimental.elf
+   ELF=SteamController-PS5-v1.6.5-experimental.elf
    sha256sum --check "$ELF.sha256"
    # macOS
-   ELF=SteamController-PS5-v1.6.4-experimental.elf
+   ELF=SteamController-PS5-v1.6.5-experimental.elf
    shasum -a 256 -c "$ELF.sha256"
    ```
 
@@ -29,7 +29,7 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 4. Start your independently confirmed compatible payload loader. If it accepts an ELF over TCP, send the verified file to its actual port:
 
    ```sh
-   ELF=SteamController-PS5-v1.6.4-experimental.elf
+   ELF=SteamController-PS5-v1.6.5-experimental.elf
    nc -w 8 <PS5-IP> <loader-port> < "$ELF"
    ```
 
@@ -39,7 +39,7 @@ This is a native PS5 ELF, not a PKG/FPKG. A stock console cannot load it using t
 
 Stop the running payload and wait for its shutdown to finish. Verify and load the current ELF using the steps above. Keep the previous verified file for rollback.
 
-## First launch — v1.6.4-experimental
+## First launch — v1.6.5-experimental
 
 1. Load the verified ELF through an independently confirmed compatible payload loader.
 2. The payload tries to register **Steam Controller Settings** in the PS5 Media section in the background when the per-title installer is available. Registration is retried when the post-success marker or embedded assets are missing; a staged-but-unregistered directory is not treated as installed. Existing foreign or inaccessible paths are not overwritten. Watch for the console notification and check Media.
