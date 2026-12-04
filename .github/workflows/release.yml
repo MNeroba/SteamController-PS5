@@ -120,7 +120,7 @@ jobs:
           python3 scripts/check_changelog.py --version "$GITHUB_REF_NAME" --output release-assets/RELEASE_NOTES.md
           printf '\nSource SHA: `%s`\nSDK: v0.43\nStable publication requires the recorded hardware gate.\n' "$GITHUB_SHA" >> release-assets/RELEASE_NOTES.md
       - name: Publish release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           body_path: release-assets/RELEASE_NOTES.md
           files: |
